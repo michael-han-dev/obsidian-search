@@ -143,7 +143,7 @@ export class DowseView extends ItemView {
 		const inputAt = this.lastInputAt;
 		const text = this.input.value;
 		const response = await this.plugin.search(text, RESULT_LIMIT);
-		if (response) this.render(response, text, inputAt);
+		if (response && this.lastInputAt === inputAt && this.input.value === text) this.render(response, text, inputAt);
 	}
 
 	private showStatus(status: EngineStatus): void {

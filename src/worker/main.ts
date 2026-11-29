@@ -10,10 +10,31 @@ interface WorkerScope {
 
 const scope = self as unknown as WorkerScope;
 
+let nextId = 0;
+let nativeRequest: { readonly id: number; readonly resolve: (vector: Float32Array | null) => void } | null = null;
+
 const engine = new Engine({
 	spec: ENCODER,
 	post: (message, transfer) => scope.postMessage(message, transfer ?? []),
 	createEncoder: createWorkerEncoder,
+	embedNative(input) {
+		return new Promise((resolve) => {
+			const id = (nextId % 0xffffffff) + 1;
+			nextId = id;
+			nativeRequest = { id, resolve };
+			const tokens = Int32Array.from(input);
+			scope.postMessage({ type: "native-embed", id, input: tokens }, [tokens.buffer]);
+		});
+	},
 });
 
-scope.addEventListener("message", (event) => engine.handle(event.data));
+scope.addEventListener("message", ({ data }) => {
+	if (data.type === "native-result") {
+		if (nativeRequest?.id === data.id) {
+			nativeRequest.resolve(data.vector);
+			nativeRequest = null;
+		}
+		return;
+	}
+	engine.handle(data);
+});

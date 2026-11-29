@@ -1,10 +1,12 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { copyFile, cp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { homedir, release, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type Browser, chromium, type Page } from "playwright-core";
+import type { EngineStatus } from "../../src/plugin/engine-client.ts";
 import { ENCODER } from "../../src/core/encoder-spec.ts";
+import { NATIVE_QUERY_EXECUTABLE } from "../../src/core/native-query.ts";
 import { acquireModel } from "../../src/plugin/model-files.ts";
 
 const OBSIDIAN = "/Applications/Obsidian.app/Contents/MacOS/Obsidian";
@@ -78,7 +80,7 @@ export async function killStrays(live: LiveRoot): Promise<void> {
 	await sleep(1500);
 }
 
-export async function prepare(live: LiveRoot, { fresh, plugin: withPlugin = true }: { fresh: boolean; plugin?: boolean }): Promise<void> {
+export async function prepare(live: LiveRoot, { fresh, plugin: withPlugin = true, pluginDist = "dist" }: { fresh: boolean; plugin?: boolean; pluginDist?: string }): Promise<void> {
 	if (fresh) for (const dir of [live.userData, live.vault, live.dataDir, join(live.root, "fixture")]) await rm(dir, { recursive: true, force: true });
 	await mkdir(live.userData, { recursive: true });
 	for (const name of await readdir(live.userData)) if (/^(real-)?obsidian.*\.asar$/.test(name)) await rm(join(live.userData, name), { force: true });
@@ -89,7 +91,7 @@ export async function prepare(live: LiveRoot, { fresh, plugin: withPlugin = true
 	if (!withPlugin) return mkdir(join(live.vault, ".obsidian"), { recursive: true }).then(() => {});
 	const plugin = join(live.vault, ".obsidian", "plugins", "dowse");
 	await mkdir(plugin, { recursive: true });
-	for (const name of ["main.js", "manifest.json", "styles.css"]) await copyFile(join("dist", name), join(plugin, name));
+	for (const name of ["main.js", "manifest.json", "styles.css"]) await copyFile(join(pluginDist, name), join(plugin, name));
 	await writeFile(join(live.vault, ".obsidian", "community-plugins.json"), JSON.stringify(["dowse"]));
 }
 
@@ -117,6 +119,8 @@ export interface Session {
 	readonly launchedAt: number;
 	close(): Promise<void>;
 }
+
+export const NATIVE_QUERY_SUPPORTED = process.arch === "arm64" && Number.parseInt(release(), 10) >= 23;
 
 export const OFFLINE_ARGS = ["--proxy-server=127.0.0.1:9", "--host-resolver-rules=MAP * ~NOTFOUND"];
 
@@ -185,16 +189,17 @@ export async function waitForLabel(page: Page, labels: string[], timeout = 12000
 	return Date.now() - started;
 }
 
-export function rendererPids(live: LiveRoot): string[] {
-	return execFileSync("ps", ["-axo", "pid=,command="], { encoding: "utf8" })
-		.split("\n")
-		.filter((l) => l.includes(live.userData) && l.includes("--type=renderer"))
-		.map((l) => l.trim().split(" ")[0]!);
-}
-
-export function footprint(live: LiveRoot): { footprintMb: number; peakMb: number } {
-	const all: Record<string, { footprintMb: number; peakMb: number }> = JSON.parse(execFileSync("python3", ["-I", "scripts/live/footprint.py", ...rendererPids(live)], { encoding: "utf8" }));
-	return Object.values(all).reduce((a, b) => ({ footprintMb: a.footprintMb + b.footprintMb, peakMb: a.peakMb + b.peakMb }), { footprintMb: 0, peakMb: 0 });
+export function footprint(live: LiveRoot): { footprintMb: number; peakMb: number; rendererMb: number; nativeMb: number; nativePeakMb: number } {
+	const rows = execFileSync("ps", ["-axo", "pid=,command="], { encoding: "utf8" }).split("\n");
+	const pidOf = (line: string) => line.trim().split(" ")[0]!;
+	const renderers = rows.filter((line) => line.includes(live.userData) && line.includes("--type=renderer")).map(pidOf);
+	const native = rows.filter((line) => line.includes(`${join(live.dataDir, "native")}/`) && line.endsWith(`/${NATIVE_QUERY_EXECUTABLE}`)).map(pidOf);
+	const all: Record<string, { footprintMb: number; peakMb: number }> = JSON.parse(execFileSync("python3", ["-I", "scripts/live/footprint.py", ...renderers, ...native], { encoding: "utf8" }));
+	const sum = (pids: readonly string[], key: "footprintMb" | "peakMb") => pids.reduce((total, pid) => total + (all[pid]?.[key] ?? 0), 0);
+	const rendererMb = sum(renderers, "footprintMb");
+	const nativeMb = sum(native, "footprintMb");
+	const nativePeakMb = sum(native, "peakMb");
+	return { footprintMb: rendererMb + nativeMb, peakMb: sum(renderers, "peakMb") + nativePeakMb, rendererMb, nativeMb, nativePeakMb };
 }
 
 export async function openAndWait(session: Session, { trust = false, label = "ready", timeout = 300000 }: { trust?: boolean; label?: string; timeout?: number } = {}): Promise<number> {
@@ -214,6 +219,8 @@ export const statusOf = (page: Page) =>
 	});
 
 export interface StatusSnapshot {
+	nativeQuery: EngineStatus["nativeQuery"];
+	queryBackend: EngineStatus["queryBackend"];
 	model: { kind: string; message?: string; retry?: string; doneBytes?: number; totalBytes?: number };
 	coverage: { embeddedSources: number; totalSources: number };
 	counters: { passageInferences: number; queryInferences: number; sessionsCreated: number; sessionsLive: number; slowestPassageMs: number; passageMsHistogram: number[] };
@@ -316,7 +323,8 @@ export async function typeInPane(page: Page, text: string, { delay = 20, waitMs 
 	const input = page.locator(".dowse-input");
 	const previous = await page.evaluate(() => (document.querySelector(".dowse-results") as HTMLElement).dataset.generation ?? "0");
 	await input.fill("");
-	await input.pressSequentially(text, { delay });
+	if (delay > 0) await input.pressSequentially(text, { delay });
+	else await input.fill(text);
 	await page.waitForFunction(
 		({ prev, text }) => {
 			const el = document.querySelector(".dowse-results") as HTMLElement;

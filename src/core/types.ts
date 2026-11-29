@@ -146,10 +146,13 @@ export interface ParsedQuery {
 	readonly relevance: string;
 }
 
+export type QueryBackend = "native-cpu" | "web";
+
 export interface SearchRequest {
 	readonly generation: QueryGeneration;
 	readonly query: ParsedQuery;
 	readonly limit: number;
+	readonly backend?: "web";
 }
 
 export type SearchResponse =
@@ -169,6 +172,7 @@ export type SearchResponse =
 			readonly indexGeneration: IndexGeneration;
 			readonly coverage: Coverage;
 			readonly files: readonly FileResult[];
+			readonly queryBackend: QueryBackend;
 			readonly timings: { readonly embedMs: number; readonly searchMs: number };
 	  };
 

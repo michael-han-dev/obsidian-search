@@ -1,4 +1,5 @@
 import ctypes
+import errno
 import json
 import sys
 
@@ -44,11 +45,13 @@ class RUsageInfoV4(ctypes.Structure):
 	]
 
 
-libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
+libproc = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
 out = {}
 for pid in map(int, sys.argv[1:]):
 	info = RUsageInfoV4()
 	if libproc.proc_pid_rusage(pid, 4, ctypes.byref(info)) != 0:
+		if ctypes.get_errno() == errno.ESRCH:
+			continue
 		sys.exit(f"proc_pid_rusage failed for {pid}")
 	out[pid] = {"footprintMb": info.ri_phys_footprint >> 20, "peakMb": info.ri_lifetime_max_phys_footprint >> 20, "rssMb": info.ri_resident_size >> 20}
 print(json.dumps(out))

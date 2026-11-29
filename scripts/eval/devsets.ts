@@ -101,7 +101,7 @@ async function specOf(c: Manifest): Promise<EncoderSpec> {
 	};
 }
 
-const wasm = (await readFile("node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm")).buffer as ArrayBuffer;
+const wasm = (await readFile("node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.wasm")).buffer as ArrayBuffer;
 const manifest: Manifest[] = JSON.parse(await readFile(join(models, "manifest.json"), "utf8"));
 const outputs: Record<string, string[]> = Object.fromEntries(JSON.parse(await readFile("dev-assets/m3/eval/runtime.json", "utf8")).map((r: { name: string; outputs: string[] }) => [r.name, r.outputs]));
 const results: Record<string, unknown> = JSON.parse(await readFile(out, "utf8").catch(() => "{}"));

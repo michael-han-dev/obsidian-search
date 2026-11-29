@@ -63,7 +63,7 @@ if (exists) {
 	if (blocking) throw new Error(`${version} must be newer than release ${blocking}`);
 }
 
-execFileSync("npm", ["run", "build"], { stdio: "inherit" });
+execFileSync("npm", ["run", "build"], { stdio: "inherit", env: { ...process.env, DOWSE_REQUIRE_NATIVE: "1" } });
 if ((await readJson("dist/manifest.json")).version !== version) throw new Error("dist/manifest.json does not match manifest.json");
 const email = succeeds("git", ["config", "user.email"]) ? run("git", ["config", "user.email"]) : "";
 // The bundle embeds base64 WASM, where short words turn up by chance between base64 characters.

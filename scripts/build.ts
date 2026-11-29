@@ -1,8 +1,9 @@
-import { copyFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, stat } from "node:fs/promises";
 import { gzipSync } from "node:zlib";
 import { build, type Plugin } from "esbuild";
+import { buildNativeQuery } from "./native/build.ts";
 
-const virtual = (modules: Record<string, () => Promise<string>>): Plugin => ({
+const virtual = (modules: Record<string, () => Promise<unknown>>): Plugin => ({
 	name: "virtual",
 	setup(b) {
 		b.onResolve({ filter: /^virtual:/ }, (args) => ({ path: args.path, namespace: "virtual" }));
@@ -14,7 +15,7 @@ const virtual = (modules: Record<string, () => Promise<string>>): Plugin => ({
 	},
 });
 
-const wasmGzipBase64 = async () => gzipSync(await readFile("node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm"), { level: 9 }).toString("base64");
+const wasmGzipBase64 = async () => gzipSync(await readFile("node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.wasm"), { level: 9 }).toString("base64");
 
 const bundleWorker = async (entry: string, modules: Record<string, () => Promise<string>>): Promise<string> => {
 	const result = await build({ entryPoints: [entry], bundle: true, format: "iife", platform: "browser", target: "es2022", minify: true, write: false, logLevel: "warning", plugins: [virtual(modules)] });
@@ -22,6 +23,8 @@ const bundleWorker = async (entry: string, modules: Record<string, () => Promise
 };
 const encoderSource = await bundleWorker("src/worker/encoder-main.ts", { "virtual:ort-wasm": wasmGzipBase64 });
 const workerSource = await bundleWorker("src/worker/main.ts", { "virtual:encoder-source": async () => encoderSource });
+
+const native = await buildNativeQuery();
 
 await mkdir("dist", { recursive: true });
 await build({
@@ -34,7 +37,10 @@ await build({
 	minify: true,
 	external: ["obsidian", "electron", "@codemirror/*"],
 	logLevel: "warning",
-	plugins: [virtual({ "virtual:worker-source": async () => workerSource })],
+	plugins: [virtual({
+		"virtual:worker-source": async () => workerSource,
+		"virtual:native-query": async () => native,
+	})],
 });
 await copyFile("manifest.json", "dist/manifest.json");
 await copyFile("styles.css", "dist/styles.css");

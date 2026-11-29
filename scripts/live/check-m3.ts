@@ -15,6 +15,7 @@ import {
 	importInSetup,
 	launch,
 	liveRoot,
+	NATIVE_QUERY_SUPPORTED,
 	OFFLINE_ARGS,
 	openPane,
 	openSetup,
@@ -374,6 +375,17 @@ try {
 	expect("an idle model is released: no live session, and the renderer's footprint drops", released.model.kind === "released" && released.counters.sessionsLive === 0 && releasedMemory.footprintMb < loadedMemory.footprintMb - 150, { loadedMemory, releasedMemory });
 	expect("the first search after release shows loading, reloads one session, and answers with one query inference", labels.includes("loading") && postIdle.rows[0] === "Journal/Week 37.md" && reloaded.counters.sessionsCreated === released.counters.sessionsCreated + 1 && reloaded.counters.sessionsLive === 1 && reloaded.counters.queryInferences === released.counters.queryInferences + 1, { labels, rows: postIdle.rows.slice(0, 2) });
 
+	if (NATIVE_QUERY_SUPPORTED) {
+		const firstHelper = reloaded.nativeQuery;
+		expect("the first search after idle starts the native helper", reloaded.queryBackend === "native-cpu" && firstHelper.kind === "live", firstHelper);
+		await page.waitForFunction(() => (window as any).app.plugins.plugins.dowse.status.nativeQuery.kind === "idle", null, { timeout: 30_000 });
+		expect("idle release returns the native helper footprint", footprint(live).nativeMb === 0, footprint(live));
+		const afterNativeIdle = await search(page, "trouble staying asleep through the night");
+		const secondHelper = (await engineStatus(page)).nativeQuery;
+		expect("a semantic query starts a fresh helper after idle", afterNativeIdle.files[0]?.path === "Journal/Week 37.md" &&
+			firstHelper.kind === "live" && secondHelper.kind === "live" && secondHelper.pid !== firstHelper.pid, { firstHelper, secondHelper });
+	}
+
 	await page.waitForFunction(() => (window as any).app.plugins.plugins.dowse.status.model.kind === "released", null, { timeout: 30000, polling: 100 });
 	const model = await readFile(installedModel);
 	model.writeUInt8(model.readUInt8(model.length >> 1) ^ 0xff, model.length >> 1);
@@ -423,7 +435,7 @@ try {
 	server.mode = { kind: "normal", bytesPerSecond: 10 * MB };
 	await openSetup(page);
 	await click(page, "Download and set up");
-	await waitForSetup(page, (s) => s.label === "acquiring" && megabytes(s.text) >= 20);
+	await waitForSetup(page, (s) => s.label === "acquiring" && megabytes(s.text) >= 21);
 	await page.evaluate(() => (window as any).app.plugins.disablePlugin("dowse"));
 	await page.waitForTimeout(800);
 	const unloadSize = await sizeOf(partialModel);

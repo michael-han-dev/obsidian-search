@@ -3,9 +3,11 @@ import { copyFile, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promi
 import { homedir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import type { Page } from "playwright-core";
+import type { ProbeResult } from "../../src/worker/protocol.ts";
+import { LONG_QUERY, NATIVE_QUERY_FILES, QUERY_COSINE_MIN, QUERY_DIMENSIONS, QUERY_NORM_TOLERANCE, QUERY_TOKEN_LIMIT, QUERY_VECTOR_TOLERANCE } from "../../test/fixtures/native-query.ts";
 import { HOSTILE_PATH, QUERIES } from "../../test/fixtures/vault.ts";
 import { ENCODER } from "../../src/core/encoder-spec.ts";
-import { captureConsole, closeModal, engineStatus, importInSetup, launch, liveRoot, OFFLINE_ARGS, openPane, openSetup, pluginLoaded, prepare, search, type Session, statusOf, typeInPane, userGuard, waitForLabel, waitForSetup, writeFixture } from "./harness.ts";
+import { captureConsole, closeModal, engineStatus, importInSetup, launch, liveRoot, NATIVE_QUERY_SUPPORTED, OFFLINE_ARGS, openPane, openSetup, pluginLoaded, prepare, search, type Session, statusOf, typeInPane, userGuard, waitForLabel, waitForSetup, writeFixture } from "./harness.ts";
 import { createReport, walk } from "./report.ts";
 
 const live = liveRoot(resolve(process.argv[2] ?? "dev-assets/live"));
@@ -31,7 +33,17 @@ async function attach(session: Session) {
 	await cdp.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
 }
 
-const dataFiles = async () => (await walk(live.dataDir)).map((f) => relative(live.dataDir, f).replace(/vectors-[\w-]+/, "vectors-<id>").replace(/vault-[0-9a-f]{16}/, "vault-<hash>")).sort();
+
+function pidAlive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+const dataFiles = async () => (await walk(live.dataDir)).map((f) => relative(live.dataDir, f).replace(/vectors-[\w-]+/, "vectors-<id>").replace(/vault-[0-9a-f]{16}/, "vault-<hash>").replace(/^native\/ort-[0-9.]+-[a-f0-9]{64}\//, "native/ort-<version>/")).sort();
 
 async function importFrom(page: Page, folder: string, settled: (state: { label: string; text: string }) => boolean): Promise<{ ms: number; state: { label: string; text: string } }> {
 	const started = Date.now();
@@ -61,6 +73,7 @@ let session: Session | null = null;
 try {
 	await prepare(live, { fresh: true });
 	await writeFixture(live);
+	execFileSync("/usr/bin/xattr", ["-w", "com.apple.quarantine", "0081;00000000;DowseLiveCheck;", join(live.vault, ".obsidian", "plugins", "dowse", "main.js")]);
 	await mkdir(join(live.vault, "Hashing"), { recursive: true });
 	for (const n of OFFICIAL_LENGTHS) await writeFile(join(live.vault, "Hashing", `official ${n}.md`), Buffer.from(Array.from({ length: n }, (_, i) => i % 251)));
 	for (const n of LONG_LENGTHS) await writeFile(join(live.vault, "Hashing", `long ${n}.md`), LOREM.repeat(Math.ceil(n / LOREM.length)).slice(0, n));
@@ -87,7 +100,7 @@ try {
 	await writeFile(join(corruptModel, "model.onnx"), model);
 	await copyFile(join(live.modelSource, "vocab.txt"), join(corruptModel, "vocab.txt"));
 
-	session = await launch(live, 9339);
+	session = await launch(live, 9339, OFFLINE_ARGS, { env: { PATH: "/usr/bin:/bin" } });
 	await attach(session);
 	let page = session.page;
 	await page.getByRole("button", { name: "Trust author and enable plugins" }).click();
@@ -135,7 +148,32 @@ try {
 	let worst = 0;
 	embedRows.forEach((row, i) => row.embedding.forEach((x, d) => (worst = Math.max(worst, Math.abs(x - probed.vectors[i]![d]!)))));
 	step("largest embedding difference from Python onnxruntime", worst);
-	expect("the packaged runtime matches Python onnxruntime embeddings", embedRows.length === 8 && worst < 1e-5, worst);
+	expect("the packaged runtime matches Python onnxruntime embeddings", embedRows.length === 8 && worst < QUERY_VECTOR_TOLERANCE, worst);
+
+	if (NATIVE_QUERY_SUPPORTED) {
+		const nativeVectors = await page.evaluate(async (inputs) => {
+			const result: ProbeResult = await (window as any).app.plugins.plugins.dowse.client.probe([], inputs, "native-cpu");
+			return result.vectors.map((v) => Array.from(v));
+		}, embedRows.map((row) => row.ids));
+		const nativeWorst = Math.max(...embedRows.flatMap(({ embedding }, i) => embedding.map((value, d) => Math.abs(value - nativeVectors[i]![d]!))));
+		const unit = (v: readonly number[]) => v.length === QUERY_DIMENSIONS && v.every(Number.isFinite) && Math.abs(Math.hypot(...v) - 1) < QUERY_NORM_TOLERANCE;
+		expect("packaged native vectors match Python ONNX Runtime", nativeWorst < QUERY_VECTOR_TOLERANCE && nativeVectors.every(unit), nativeWorst);
+
+		const probeQueries = (backend: "web" | "native-cpu") => page.evaluate(async ({ texts, backend }) => {
+			const result: ProbeResult = await (window as any).app.plugins.plugins.dowse.client.probeQueries(texts, backend);
+			return { ids: result.ids, vectors: result.vectors.map((v) => Array.from(v)) };
+		}, { texts: [...QUERIES.map(({ text }) => text), LONG_QUERY], backend });
+		const nativeQuery = await probeQueries("native-cpu");
+		const webQuery = await probeQueries("web");
+		const cosines = nativeQuery.vectors.map((vector, i) => {
+			const web = webQuery.vectors[i]!;
+			return vector.reduce((sum, value, d) => sum + value * web[d]!, 0) / (Math.hypot(...vector) * Math.hypot(...web));
+		});
+		expect("native and web queries use the same IDs and normalized vectors, including at 512 tokens",
+			nativeQuery.ids.at(-1)?.length === QUERY_TOKEN_LIMIT && nativeQuery.ids.every((ids) => ids[0] === 101 && ids.at(-1) === 102) &&
+			JSON.stringify(nativeQuery.ids) === JSON.stringify(webQuery.ids) && nativeQuery.vectors.every(unit) && cosines.every((cosine) => cosine > QUERY_COSINE_MIN),
+			{ minCosine: Math.min(...cosines), lengths: nativeQuery.ids.map((ids) => ids.length) });
+	}
 
 	const ranks: string[] = [];
 	for (const q of QUERIES) ranks.push(`${(await typeInPane(page, q.text, { waitMs: 200 })).rows.indexOf(q.expectedSource) + 1}:${q.text}`);
@@ -202,8 +240,14 @@ try {
 	const pluginFiles = (await walk(join(live.vault, ".obsidian", "plugins", "dowse"))).map((f) => relative(live.vault, f)).sort();
 	expect("the vault holds only notes and Obsidian config", strayVaultFiles.length === 0, strayVaultFiles);
 	expect("the plugin folder holds only the release files", JSON.stringify(pluginFiles) === JSON.stringify([".obsidian/plugins/dowse/main.js", ".obsidian/plugins/dowse/manifest.json", ".obsidian/plugins/dowse/styles.css"]), pluginFiles);
-	const expectedData = [`models/${ENCODER.folderName}/${ENCODER.model.name}`, `models/${ENCODER.folderName}/${ENCODER.vocab.name}`, "vaults/vault-<hash>/index.json", "vaults/vault-<hash>/vectors-<id>.f32"].sort();
-	expect("the data folder holds the model and one index with one vectors file", JSON.stringify(await dataFiles()) === JSON.stringify(expectedData), await dataFiles());
+	const expectedData = [`models/${ENCODER.folderName}/${ENCODER.model.name}`, `models/${ENCODER.folderName}/${ENCODER.vocab.name}`, "vaults/vault-<hash>/index.json", "vaults/vault-<hash>/vectors-<id>.f32", ...NATIVE_QUERY_FILES.filter(() => NATIVE_QUERY_SUPPORTED).map((name) => `native/ort-<version>/${name}`)].sort();
+	const installedData = await dataFiles();
+	expect("the data folder holds the verified model, one index and the native payload with notices", JSON.stringify(installedData) === JSON.stringify(expectedData), installedData);
+	if (NATIVE_QUERY_SUPPORTED) {
+		const nativeExecutable = (await walk(join(live.dataDir, "native"))).find((file) => file.endsWith("/dowse-query-ort"))!;
+		const nativeLibrary = (await walk(join(live.dataDir, "native"))).find((file) => file.endsWith("/libonnxruntime.1.dylib"))!;
+		for (const file of [nativeExecutable, nativeLibrary]) execFileSync("/usr/bin/codesign", ["--verify", "--strict", file]);
+	}
 	await session.close();
 
 	session = await launch(live, 9339);
@@ -250,10 +294,12 @@ try {
 			(await typeInPane(page, "why are my plant leaves going yellow", { waitMs: 200 })).rows[0] === "Garden/Tomatoes.md",
 	);
 
+	const beforeDisable = (await engineStatus(page)).nativeQuery;
 	expect("the engine worker runs while enabled", [...liveWorkers.values()].includes("dowse-engine"), [...liveWorkers.values()]);
 	await page.evaluate(() => (window as any).app.plugins.disablePlugin("dowse"));
 	await page.waitForTimeout(2500);
 	expect("disabling removes the plugin and its worker", !(await page.evaluate(() => !!(window as any).app.plugins.plugins.dowse)) && ![...liveWorkers.values()].includes("dowse-engine"), [...liveWorkers.values()]);
+	if (NATIVE_QUERY_SUPPORTED) expect("disabling also exits the native helper", beforeDisable.kind === "live" && !pidAlive(beforeDisable.pid), beforeDisable);
 	const vectorsAfterDisable = (await walk(live.dataDir)).filter((f) => f.endsWith(".f32"));
 	const errorsBefore = consoleErrors.length;
 	await page.evaluate(async () => {
@@ -281,7 +327,78 @@ try {
 	await pluginLoaded(page);
 	await openPane(page);
 	step("offline to ready ms", await waitForLabel(page, ["ready"]));
+	const beforeFilter = await engineStatus(page);
+	const filter = await search(page, "path:Travel");
+	const afterFilter = await engineStatus(page);
+	expect("filter-only search stays offline and does not launch the native helper", filter.kind === "matching" && beforeFilter.nativeQuery.kind === (NATIVE_QUERY_SUPPORTED ? "idle" : "unavailable") && afterFilter.nativeQuery.kind === beforeFilter.nativeQuery.kind && beforeFilter.counters.queryInferences === afterFilter.counters.queryInferences, afterFilter);
 	expect("search works offline", (await typeInPane(page, "things to see in Tokyo", { waitMs: 200 })).rows[0] === "Travel/Japan trip.md");
+	if (NATIVE_QUERY_SUPPORTED) {
+		const nativeOffline = await engineStatus(page);
+		expect("the offline query uses the packaged native CPU helper", nativeOffline.queryBackend === "native-cpu" && nativeOffline.nativeQuery.kind === "live", nativeOffline.nativeQuery);
+		if (nativeOffline.nativeQuery.kind !== "live") throw new Error("The native helper is unavailable");
+		const pid = nativeOffline.nativeQuery.pid;
+		const superseded = await page.evaluate(async (pid) => {
+			const plugin = (window as any).app.plugins.plugins.dowse;
+			const worker: Worker = plugin.client.worker;
+			const process = (window as any).require("node:process");
+			process.kill(pid, "SIGSTOP");
+			try {
+				const dispatched = new Promise<void>((resolve) => {
+					const listen = (event: MessageEvent) => {
+						if (event.data.type !== "native-embed") return;
+						worker.removeEventListener("message", listen);
+						resolve();
+					};
+					worker.addEventListener("message", listen);
+				});
+				const earlier = plugin.search("how often should I feed the bread culture", 10);
+				await dispatched;
+				const filter = await Promise.race([
+					plugin.search("path:Travel", 10),
+					new Promise<null>((resolve) => setTimeout(() => resolve(null), 500)),
+				]);
+				return { kind: filter?.kind, earlier: await earlier };
+			} finally {
+				process.kill(pid, "SIGCONT");
+			}
+		}, pid);
+		expect("a new filter-only search bypasses a stalled native query and supersedes its result",
+			superseded.kind === "matching" && superseded.earlier === null, superseded);
+		await page.evaluate(() => (window as any).app.plugins.plugins.dowse.search("things to see in Tokyo", 10));
+		const failed = await page.evaluate(async ({ pid, text }) => {
+			const plugin = (window as any).app.plugins.plugins.dowse;
+			const worker: Worker = plugin.client.worker;
+			const process = (window as any).require("node:process");
+			process.kill(pid, "SIGSTOP");
+			const kill = (event: MessageEvent) => {
+				if (event.data.type !== "native-embed") return;
+				worker.removeEventListener("message", kill);
+				process.kill(pid, "SIGKILL");
+			};
+			worker.addEventListener("message", kill);
+			return plugin.search(text, 10);
+		}, { pid, text: "things to see in Tokyo" });
+		const recovered = await engineStatus(page);
+		const subsequent = await page.evaluate(() => (window as any).app.plugins.plugins.dowse.search("things to see in Tokyo", 10));
+		expect("an interrupted native query and later keystrokes use the web encoder", failed.queryBackend === "web" &&
+			failed.files[0]?.path === "Travel/Japan trip.md" && subsequent.queryBackend === "web" &&
+			recovered.nativeQuery.kind === "unavailable" && recovered.nativeQuery.reason.includes("SIGKILL") &&
+			!pidAlive(pid), { recovered: recovered.nativeQuery, first: failed.queryBackend, subsequent: subsequent.queryBackend });
+		const changedPath = "Engineering/API reliability.md";
+		const original = await readFile(join(live.vault, changedPath), "utf8");
+		await page.evaluate(async ({ path, text }) => {
+			const { vault } = (window as any).app;
+			await vault.modify(vault.getAbstractFileByPath(path), text);
+		}, { path: changedPath, text: original + "\n\nThe finance team reconciles disputed payments every Tuesday.\n" });
+		await page.waitForFunction((previous) => {
+			const status = (window as any).app.plugins.plugins.dowse.status;
+			return status.counters.passageInferences > previous && status.coverage.embeddedSources === status.coverage.totalSources;
+		}, recovered.passageInferences, { timeout: 30_000 });
+		expect("web passage indexing completes after a native failure", (await engineStatus(page)).nativeQuery.kind === "unavailable");
+		await page.waitForTimeout(2500);
+	} else {
+		expect("offline query uses the web encoder on unsupported hardware", (await engineStatus(page)).queryBackend === "web");
+	}
 	await session.close();
 
 	const link = join(live.root, "vault-link");
@@ -361,6 +478,10 @@ try {
 	await attach(session);
 	page = session.page;
 	await pluginLoaded(page);
+	await openPane(page);
+	await waitForLabel(page, ["ready"]);
+	await page.evaluate(() => (window as any).app.plugins.plugins.dowse.search("things to see in Tokyo", 10));
+	const beforeDelete = (await engineStatus(page)).nativeQuery;
 	const deleteSettings = await openDowseSettings(session);
 	await deleteSettings.locator(".setting-item button", { hasText: "Delete local data" }).click();
 	await deleteSettings.getByRole("button", { name: "Delete", exact: true }).click();
@@ -372,6 +493,7 @@ try {
 			return buttons.length === 1 && (buttons[0] as HTMLButtonElement).disabled;
 		});
 	}
+	if (NATIVE_QUERY_SUPPORTED) expect("deleting local data exits the native helper", beforeDelete.kind === "live" && !pidAlive(beforeDelete.pid), beforeDelete);
 	await page.screenshot({ path: join(out, "06-after-delete.png") });
 	expect("after deleting local data the setup button waits for the plugin restart", setupDisabled, setupDisabled);
 	await session.close();

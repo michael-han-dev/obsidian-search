@@ -1,4 +1,4 @@
-import * as ort from "onnxruntime-web/wasm";
+import * as ort from "onnxruntime-web/webgpu";
 import type { EncoderSpec } from "../core/encoder-spec.ts";
 import { poolNormalized } from "../core/search.ts";
 import type { TokenId } from "../core/tokenizer.ts";
@@ -16,7 +16,11 @@ export async function createOrtEncoder(wasmBinary: ArrayBuffer, model: Uint8Arra
 	ort.env.wasm.wasmBinary = wasmBinary;
 	ort.env.wasm.numThreads = 1;
 	ort.env.wasm.proxy = false;
-	const session = await ort.InferenceSession.create(model, { executionProviders: ["wasm"], graphOptimizationLevel: "all" });
+	const session = await ort.InferenceSession.create(model, {
+		executionProviders: ["webgpu", "wasm"],
+		graphOptimizationLevel: "all",
+		logSeverityLevel: 3,
+	});
 	const int64 = (values: BigInt64Array) => new ort.Tensor("int64", values, [1, values.length]);
 	return {
 		async embed(input) {

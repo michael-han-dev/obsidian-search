@@ -11,7 +11,8 @@ const load = JSON.parse(await readFile(loadPath, "utf8"));
 const core = JSON.parse(await readFile("dev-assets/live/results/report.json", "utf8"));
 const pkg = JSON.parse(await readFile("package.json", "utf8"));
 const sh = (cmd: string, args: string[]) => execFileSync(cmd, args, { encoding: "utf8" }).trim();
-const memory = load["renderer physical footprint mb"];
+const memory = load["renderer and native helper physical footprint MiB"] ?? load["renderer physical footprint mb"];
+const nativeQuery = load["packaged native CPU and WebGPU search, milliseconds"]?.native;
 
 const manifest = {
 	frozenAt: new Date().toISOString(),
@@ -43,12 +44,18 @@ const manifest = {
 	},
 	runtime: {
 		package: `onnxruntime-web@${pkg.devDependencies["onnxruntime-web"]}`,
-		backend: "wasm, ort-wasm-simd-threaded.wasm, bundled gzip in main.js",
+		backend: load.run.indexingRuntime ?? load.run.encoderRuntime ?? "wasm, ort-wasm-simd-threaded.wasm, bundled gzip in main.js",
 		intraOpThreads: 1,
 		interOpThreads: "none: the WASM backend has no inter-op pool",
 		threadLimit: "onnxruntime-web forces one thread unless self.crossOriginIsolated, which Obsidian's workers report false",
 		sessionOwner: "one encoder worker inside the engine worker; terminated after the idle interval",
-		maxLiveSessions: 1,
+		maxLiveSessions: nativeQuery?.kind === "live" ? 2 : 1,
+		nativeQuery: nativeQuery?.kind === "live" ? {
+			package: `ONNX Runtime ${nativeQuery.version}`,
+			backend: "CPUExecutionProvider",
+			intraOpThreads: 1,
+			sessionOwner: "native helper terminated after the idle interval",
+		} : null,
 	},
 	batching: {
 		passagesPerInferenceCall: 1,

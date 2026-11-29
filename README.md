@@ -20,7 +20,7 @@ flowchart LR
   TH --> OUT[Notes with best passages]
 ```
 
-Filters narrow the eligible notes before anything is ranked, and a search with only filters lists the matching notes without the model. Meaning text is embedded after a 150 ms pause in typing and compared against every indexed passage of the eligible notes. Each note ranks by its best passage, and notes below the relevance threshold are hidden. Passages are embedded in the background as notes change.
+Filters narrow the eligible notes before anything is ranked, and a search with only filters lists the matching notes without the model. Meaning text is embedded after a 150 ms pause in typing and compared against every indexed passage of the eligible notes. Each note ranks by its best passage, and notes below the relevance threshold are hidden. Passages are embedded in the background as notes change. On Apple Silicon with macOS 14 or later, Dowse embeds semantic queries with native ONNX Runtime on one CPU thread. Passage indexing and query fallback use WebGPU when available, with WebAssembly as the CPU fallback. The CPU ranks the saved passage vectors.
 
 You can read about Dowse's progress in the [CHANGELOG](CHANGELOG.md).
 
@@ -37,7 +37,7 @@ Dowse uses the network only when you choose to set up concept search. It then do
 
 ## Files outside your vault
 
-Dowse keeps its index and the model in `~/Library/Application Support/dowse`, outside your vault. That way sync services never copy or merge them, and each Mac builds its own index. The folder holds one index per vault and one copy of the model shared by all vaults. Removing the plugin leaves this folder behind. Delete it with **Delete local data** in the Dowse settings, or remove the folder yourself. Dowse never writes inside your vault.
+Dowse keeps its index, model, and packaged native runtime in `~/Library/Application Support/dowse`, outside your vault. That way sync services never copy or merge them, and each Mac builds its own index. The folder holds one index per vault and one copy of the model shared by all vaults. On first use, native query search unpacks its executable, ONNX Runtime library, and license notices into the `native/` subfolder. Removing the plugin leaves this folder behind. Delete it with **Delete local data** in the Dowse settings, or remove the folder yourself. Dowse never writes inside your vault.
 
 ## Development
 
@@ -47,8 +47,8 @@ Requires Node 25 and Obsidian 1.14.4 or later in `/Applications`, opened at leas
 - `python3 -m venv dev-assets/pyenv && dev-assets/pyenv/bin/pip install blake3==1.0.9` installs the second BLAKE3 implementation the tests compare against.
 - `npm test` builds the plugin and runs the four end-to-end suites in a separate Obsidian. Its windows open behind your other windows and never take focus, and it leaves your own Obsidian, its settings, and its command-line socket alone. The setup suite serves the model from a local test server. All tests are end to end.
 - `npm run setup-real` runs a fresh-install setup against huggingface.co. It needs the network.
-- `npm run load -- <label> 1000` measures a 1,000-note generated vault against the latency and memory budgets.
-- `npm run build` writes `main.js`, `manifest.json`, and `styles.css` to `dist/`.
+- `npm run load -- <label> 1000` measures a 1,000-note generated vault against the latency and memory budgets. On Apple Silicon it also compares native CPU query latency and rankings with WebGPU.
+- `npm run build` writes `main.js`, `manifest.json`, and `styles.css` to `dist/`. Building the native release requires arm64 Node and Xcode command-line tools on macOS. The first build downloads pinned ONNX Runtime 1.32.0 assets. The installed plugin uses the bundled runtime offline.
 - `npm run release -- <version> --notes "<text>"` publishes those three files as a GitHub pre-release that BRAT installs. Set the version in `manifest.json`, `package.json`, and `package-lock.json`, then commit and push first. The script builds, refuses a build or notes that contain your home path, username, or git email, uploads, and checks the uploaded files against `dist/`. Add `--dry-run` to stop before publishing and `--stable` for a full release.
 - `npm run try` opens a separate Obsidian on a generated test vault with Dowse and the model installed. `npm run try -- --setup` leaves the model out, so you can walk through setup there first.
 - `scripts/eval/` holds the encoder comparison that chose the model. It needs a Python environment with `onnxruntime`, `tokenizers`, `numpy`, and `pyarrow`.

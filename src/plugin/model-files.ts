@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
+import { type FileHandle, mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { EncoderSpec, ModelFile } from "../core/encoder-spec.ts";
 
@@ -14,9 +14,10 @@ export type AbortReason = "cancel" | "unload";
 
 class AcquireError extends Error {}
 
-async function sha256(path: string): Promise<string> {
+export async function fileSha256(file: string | FileHandle): Promise<string> {
 	const hash = createHash("sha256");
-	for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
+	const stream = typeof file === "string" ? createReadStream(file) : file.createReadStream({ start: 0, autoClose: false });
+	for await (const chunk of stream) hash.update(chunk as Buffer);
 	return hash.digest("hex");
 }
 
@@ -25,7 +26,7 @@ async function checkFile(dir: string, file: ModelFile): Promise<ModelCheck> {
 	const info = await stat(path).catch(() => null);
 	if (!info?.isFile()) return { ok: false, message: `${file.name} is missing from ${dir}` };
 	if (info.size !== file.bytes) return { ok: false, message: `${file.name} is ${info.size} bytes, expected ${file.bytes}` };
-	if ((await sha256(path)) !== file.sha256) return { ok: false, message: `${file.name} does not match the published SHA-256 checksum` };
+	if ((await fileSha256(path)) !== file.sha256) return { ok: false, message: `${file.name} does not match the published SHA-256 checksum` };
 	return { ok: true };
 }
 
@@ -71,7 +72,7 @@ async function openSource(source: ModelSource, spec: EncoderSpec, file: ModelFil
 async function fetchFile(source: ModelSource, spec: EncoderSpec, file: ModelFile, staging: string, signal: AbortSignal, onBytes: (bytes: number) => void): Promise<void> {
 	const path = join(staging, file.name);
 	const existing = (await stat(path).catch(() => null))?.size ?? 0;
-	if (existing === file.bytes && (await sha256(path)) === file.sha256) return onBytes(file.bytes);
+	if (existing === file.bytes && (await fileSha256(path)) === file.sha256) return onBytes(file.bytes);
 	const { offset, chunks } = await openSource(source, spec, file, existing < file.bytes ? existing : 0, signal);
 	const handle = await open(path, offset === 0 ? "w" : "r+");
 	try {

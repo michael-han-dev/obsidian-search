@@ -11,6 +11,7 @@ import {
 	type Digest,
 	type IndexGeneration,
 	type ModelState,
+	type QueryBackend,
 	type SearchRequest,
 	type SearchResponse,
 	type SourceDocument,
@@ -18,7 +19,7 @@ import {
 	type SourceId,
 } from "../core/types.ts";
 import type { Encoder } from "./ort-encoder.ts";
-import type { FromWorker, ToWorker } from "./protocol.ts";
+import type { FromWorker, ProbeRequest, ToWorker } from "./protocol.ts";
 
 interface PendingSource {
 	readonly kind: "pending";
@@ -38,6 +39,7 @@ type SourceState = PendingSource | EmbeddedSource;
 export interface EngineDeps {
 	readonly post: (message: FromWorker, transfer?: Transferable[]) => void;
 	readonly createEncoder: (model: Uint8Array) => Promise<Encoder>;
+	readonly embedNative: (input: readonly TokenId[]) => Promise<Float32Array | null>;
 	readonly spec: EncoderSpec;
 }
 
@@ -67,7 +69,8 @@ export class Engine {
 	private encoder: Encoder | null = null;
 	private tokenizer: WordPieceTokenizer | null = null;
 	private query: SearchRequest | null = null;
-	private probe: { readonly texts: readonly string[]; readonly inputs: readonly (readonly number[])[] } | null = null;
+	private probe: ProbeRequest | null = null;
+	private nativeQueries = false;
 	private running = false;
 	private synced = false;
 	private generation = 0;
@@ -88,24 +91,33 @@ export class Engine {
 		this.extraction = `${MARKDOWN_ADAPTER_VERSION}|${this.policy.maxInputTokens}|${this.policy.maxContextTokens}`;
 	}
 
-	handle(message: ToWorker): void {
+	handle(message: Exclude<ToWorker, { type: "native-result" }>): void {
 		switch (message.type) {
 			case "search":
+				if (this.synced && message.request.query.relevance === "") {
+					this.query = null;
+					void this.answer(message.request).then((response) => this.deps.post({ type: "response", response }));
+					return;
+				}
 				this.query = message.request;
 				void this.pump();
 				return;
 			case "restore":
 				return this.enqueue(() => this.restore(message.meta, message.vectors));
 			case "load-model":
-				return this.enqueue(() => this.loadModel(message.model, message.vocab, message.idleMs));
+				return this.enqueue(() => this.loadModel(message.model, message.vocab, message.idleMs, message.nativeQueries));
 			case "model-unavailable":
-				return this.enqueue(async () => this.setModel({ kind: "model-needed" }));
+				return this.enqueue(async () => {
+					this.tokenizer = null;
+					this.nativeQueries = false;
+					this.setModel({ kind: "model-needed" });
+				});
 			case "sync":
 				return this.enqueue(() => this.sync(message.files, message.removed, message.complete));
 			case "dispose":
 				return this.enqueue(() => this.dispose());
 			case "probe":
-				this.probe = message;
+				this.probe = message.request;
 				void this.pump();
 				return;
 			default: {
@@ -171,8 +183,9 @@ export class Engine {
 		this.publish();
 	}
 
-	private async loadModel(model: Uint8Array, vocab: string, idleMs: number): Promise<void> {
+	private async loadModel(model: Uint8Array, vocab: string, idleMs: number, nativeQueries: boolean): Promise<void> {
 		this.idleMs = idleMs;
+		this.nativeQueries = nativeQueries;
 		this.setModel({ kind: "loading" });
 		this.tokenizer = createWordPieceTokenizer(vocab, { lowercase: this.deps.spec.lowercase });
 		const encoder = await this.deps.createEncoder(model);
@@ -277,11 +290,9 @@ export class Engine {
 					this.setModel({ kind: "loading" });
 					this.deps.post({ type: "need-model" });
 				}
-				if (probe && encoder && tokenizer) {
+				if (probe && tokenizer && !waitingForModel) {
 					this.probe = null;
-					const vectors: Float32Array[] = [];
-					for (const input of probe.inputs) vectors.push(await encoder.embed(input as TokenId[]));
-					this.deps.post({ type: "probed", ids: probe.texts.map((t) => tokenizer.encode(t)), vectors });
+					await this.answerProbe(probe, tokenizer);
 				} else if (query && this.synced && !(query.query.relevance !== "" && waitingForModel)) {
 					this.query = null;
 					const response = await this.answer(query);
@@ -304,7 +315,7 @@ export class Engine {
 		this.scheduleSnapshot();
 	}
 
-	private async answer({ generation, query, limit }: SearchRequest): Promise<SearchResponse> {
+	private async answer({ generation, query, limit, backend }: SearchRequest): Promise<SearchResponse> {
 		if (query.constraints.length === 0 && query.relevance === "") return { kind: "empty", generation };
 		const started = performance.now();
 		if (query.relevance === "") {
@@ -312,8 +323,24 @@ export class Engine {
 			return { kind: "matching", generation, indexGeneration: this.generation as IndexGeneration, files, total, timings: { searchMs: performance.now() - started } };
 		}
 		const { encoder, tokenizer } = this;
-		if (!encoder || !tokenizer) return { kind: "not-ready", generation, label: conceptLabel(this.model, this.coverage()), coverage: this.coverage() };
-		const vector = await encoder.embed(encodeQuery(tokenizer, this.deps.spec, query.relevance));
+		let vector: Float32Array | null = null;
+		let queryBackend: QueryBackend = "web";
+		if (tokenizer) {
+			const input = encodeQuery(tokenizer, this.deps.spec, query.relevance);
+			if (this.nativeQueries && backend !== "web") {
+				vector = await this.deps.embedNative(input);
+				if (vector) queryBackend = "native-cpu";
+				else this.nativeQueries = false;
+			}
+			if (!vector && encoder) {
+				try {
+					vector = await encoder.embed(input);
+				} catch (error) {
+					this.fail(error);
+				}
+			}
+		}
+		if (!vector) return { kind: "not-ready", generation, label: conceptLabel(this.model, this.coverage()), coverage: this.coverage() };
 		this.queryInferences++;
 		this.touch();
 		const embedded = performance.now();
@@ -326,8 +353,26 @@ export class Engine {
 			indexGeneration: this.generation as IndexGeneration,
 			coverage: eligible.coverage,
 			files: searchExact(eligible.embedded, vector, limit).filter((f) => f.score >= threshold),
+			queryBackend,
 			timings: { embedMs: embedded - started, searchMs: performance.now() - embedded },
 		};
+	}
+
+	private async answerProbe(probe: ProbeRequest, tokenizer: WordPieceTokenizer): Promise<void> {
+		const ids = probe.texts.map((text) => probe.kind === "query" ? encodeQuery(tokenizer, this.deps.spec, text) : tokenizer.encode(text));
+		const inputs = probe.kind === "query" ? ids : probe.inputs as readonly (readonly TokenId[])[];
+		try {
+			const vectors: Float32Array[] = [];
+			for (const input of inputs) {
+				const vector = probe.backend === "native-cpu" ? await this.deps.embedNative(input) : await this.encoder?.embed(input);
+				if (!vector) throw new Error(`${probe.backend} encoder is unavailable`);
+				vectors.push(vector);
+			}
+			this.touch();
+			this.deps.post({ type: "probed", result: { ids, vectors } });
+		} catch (error) {
+			this.deps.post({ type: "probed", result: { error: error instanceof Error ? error.message : String(error) } });
+		}
 	}
 
 	private *documents(): Iterable<SourceDocument> {

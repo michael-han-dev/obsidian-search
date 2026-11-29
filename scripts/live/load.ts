@@ -1,11 +1,13 @@
 // Usage: node scripts/live/load.ts <label> [notes] [root]
-import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
-import { loadavg } from "node:os";
+import { execFileSync } from "node:child_process";
+import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { cpus, loadavg } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { Page } from "playwright-core";
 import { QUERIES } from "../../test/fixtures/vault.ts";
 import { loadNotes } from "../load/notes.ts";
-import { captureConsole, engineStatus, footprint, installModel, launch, liveRoot, openPane, pluginLoaded, prepare, type Session, statusOf, typeInPane, userGuard, waitForLabel } from "./harness.ts";
+import { captureConsole, engineStatus, footprint, installModel, NATIVE_QUERY_SUPPORTED, OFFLINE_ARGS, launch, liveRoot, openPane, pluginLoaded, prepare, type Session, statusOf, typeInPane, userGuard, waitForLabel } from "./harness.ts";
+import { benchmarkQueries } from "./query-benchmark.ts";
 import { createReport } from "./report.ts";
 
 const label = process.argv[2] ?? "run";
@@ -14,10 +16,17 @@ const live = liveRoot(resolve(process.argv[4] ?? "dev-assets/load"));
 const out = join(live.root, "results");
 const { step, expect, finish } = createReport();
 const consoleErrors: string[] = [];
-const IDLE_MS = 60_000;
+const IDLE_MS = 15_000;
 const ENGINE_STEADY_LIMIT_MB = 1024;
 const ENGINE_PEAK_LIMIT_MB = 1536;
-step("run", { label, notes: count, idleMs: IDLE_MS, startedAt: new Date().toISOString() });
+step("run", {
+	label,
+	notes: count,
+	idleMs: IDLE_MS,
+	startedAt: new Date().toISOString(),
+	indexingRuntime: "WebGPU preferred, WASM fallback",
+	queryRuntime: NATIVE_QUERY_SUPPORTED ? "Native CPU preferred on Apple Silicon" : "WebGPU preferred, WASM fallback",
+});
 
 const quantile = (values: number[], q: number) => {
 	const sorted = [...values].sort((a, b) => a - b);
@@ -49,7 +58,7 @@ const request = (page: Page, text: string) =>
 		const ms = performance.now() - started;
 		const files = response?.kind === "results" || response?.kind === "matching" ? response.files : [];
 		const passages = files.reduce((n: number, f: any) => n + (f.passages?.length ?? (f.evidence ? 1 : 0)), 0);
-		return { ms, kind: response?.kind, total: response?.total ?? files.length, files: files.length, passages, top: files[0]?.path ?? null };
+		return { ms, kind: response?.kind, total: response?.total ?? files.length, files: files.length, passages, top: files[0]?.path ?? null, queryBackend: response?.queryBackend, timings: response?.timings };
 	}, text);
 
 const modelKind = (page: Page): Promise<string> => page.evaluate(() => (window as any).app.plugins.plugins.dowse.status?.model.kind ?? "none");
@@ -78,6 +87,7 @@ try {
 	await installModel(live);
 	session = await launch(live, 9342, [], { env: { DOWSE_IDLE_MS: String(IDLE_MS) } });
 	let page = session.page;
+	page.setDefaultTimeout(120_000);
 	captureConsole(page, consoleErrors);
 	await page.waitForFunction((n) => (window as any).app.vault.getMarkdownFiles().length === n, notes.length, { timeout: 60000 });
 	await page.waitForTimeout(2000);
@@ -99,7 +109,12 @@ try {
 	await openPane(page);
 	await page.waitForFunction(() => (window as any).app.plugins.plugins.dowse.status?.model.kind === "loaded", null, { timeout: 60000, polling: 20 });
 	step("enable to model loaded ms, cold", Date.now() - enabledAt);
-	await page.waitForTimeout(3000);
+	const first = await request(page, QUERIES[0]!.text);
+	step("first search with a fresh native payload while indexing", first);
+	expect("the first semantic search uses the expected backend", first.kind === "results" && first.queryBackend === (NATIVE_QUERY_SUPPORTED ? "native-cpu" : "web"), first);
+	const overlapping = footprint(live);
+	step("renderer and helper footprint during indexing", overlapping);
+	if (NATIVE_QUERY_SUPPORTED) expect("memory sampling includes the native process", overlapping.nativeMb > 0, overlapping);
 	const newest = await page.evaluate(async () => {
 		const worker: Worker = (window as any).app.plugins.plugins.dowse.client.worker;
 		const answered: number[] = [];
@@ -124,14 +139,17 @@ try {
 	const progress: { s: number; text: string }[] = [];
 	const duringIndexing: number[] = [];
 	let ready = false;
-	let peakFootprint = beforeEnable.footprintMb;
+	let peakFootprint = Math.max(beforeEnable.footprintMb, overlapping.footprintMb);
+	let peakLifetimes = Math.max(beforeEnable.peakMb, overlapping.peakMb);
 	for (let i = 0; !ready && Date.now() - enabledAt < 45 * 60_000; i++) {
 		const query = QUERIES[i % QUERIES.length]!.text;
 		const typed = await typeInPane(page, query, { delay: 30 });
 		if ((await statusOf(page)).label === "indexing") duringIndexing.push(typed.latencyMs);
 		await page.waitForTimeout(2000);
 		const s = await statusOf(page);
-		peakFootprint = Math.max(peakFootprint, footprint(live).footprintMb);
+		const memorySample = footprint(live);
+		peakFootprint = Math.max(peakFootprint, memorySample.footprintMb);
+		peakLifetimes = Math.max(peakLifetimes, memorySample.peakMb);
 		progress.push({ s: Math.round((Date.now() - enabledAt) / 1000), text: s.text });
 		ready = s.label === "ready";
 		if (progress.length % 12 === 0) console.log("progress", progress.at(-1));
@@ -147,16 +165,35 @@ try {
 	step("index bytes", await bytesUnder(join(live.dataDir, "vaults")));
 	step("model bytes", await bytesUnder(join(live.dataDir, "models")));
 	const steady = footprint(live);
+	step("steady renderer and helper footprint MiB", steady);
 	const indexedCounters = (await engineStatus(page)).counters;
 	step("counters after indexing", indexedCounters);
 	step("background passage inference ms", passageTimes(indexedCounters));
+
+	if (NATIVE_QUERY_SUPPORTED) {
+		const comparison = await benchmarkQueries(page);
+		const { samples, ...comparisonSummary } = comparison;
+		step("packaged native CPU and WebGPU search, milliseconds", {
+			device: cpus()[0]!.model,
+			platform: execFileSync("/usr/bin/sw_vers", ["-productVersion"], { encoding: "utf8" }).trim(),
+			obsidian: await page.evaluate(() => (window as any).require("electron").ipcRenderer.sendSync("version")),
+			webRuntime: JSON.parse(await readFile("node_modules/onnxruntime-web/package.json", "utf8")).version,
+			...comparisonSummary,
+		});
+		await writeFile(join(out, `${label}-query-samples.json`), JSON.stringify(samples, null, 1));
+		expect("all alternating searches use their actual backend and return the same ordered files",
+			comparison.rankingMismatches.length === 0 && comparison.backendMismatches.length === 0 && comparison.inferences === samples.length && comparison.gpuDispatches > 0,
+			comparisonSummary);
+		expect("native warm search is faster than WebGPU in all six paired pass medians",
+			comparison.nativeCpu.passes.every((p50, i) => p50 < comparison.web.passes[i]!), comparisonSummary);
+	}
 
 	const fixtureRanks: string[] = [];
 	const typed: number[] = [];
 	const embed: number[] = [];
 	for (let round = 0; round < 3; round++) {
 		for (const q of QUERIES) {
-			const r = await typeInPane(page, q.text, { delay: 30, waitMs: 100 });
+			const r = await typeInPane(page, q.text, { delay: 0, waitMs: 100 });
 			typed.push(r.latencyMs);
 			embed.push(r.embedMs);
 			if (round === 0) fixtureRanks.push(`${r.rows.indexOf(q.expectedSource) + 1}:${q.text}`);
@@ -172,7 +209,7 @@ try {
 	const filterCounts: Record<string, number> = {};
 	for (let round = 0; round < 5; round++) {
 		for (const f of FILTERS) {
-			const r = await typeInPane(page, f, { delay: 30, waitMs: 100 });
+			const r = await typeInPane(page, f, { delay: 0, waitMs: 100 });
 			if (r.kind !== "matching") throw new Error(`${f} answered ${r.kind}`);
 			filterTyped.push(r.latencyMs);
 			const req = await request(page, f);
@@ -184,8 +221,9 @@ try {
 	step("filter-only request ms", summary(filterRequests));
 	step("filter-only matching notes", filterCounts);
 	if (Object.values(filterCounts).some((n) => n === 0)) throw new Error(`a filter matched nothing: ${JSON.stringify(filterCounts)}`);
+	await request(page, QUERIES[0]!.text);
 	const filteredMeaning: number[] = [];
-	for (const q of ["tag:health trouble sleeping", "path:Kitchen something to cook with chickpeas", 'property.status:done -tag:work where to stay']) filteredMeaning.push((await typeInPane(page, q, { delay: 30, waitMs: 100 })).latencyMs);
+	for (const q of ["tag:health trouble sleeping", "path:Kitchen something to cook with chickpeas", 'property.status:done -tag:work where to stay']) filteredMeaning.push((await typeInPane(page, q, { delay: 0, waitMs: 100 })).latencyMs);
 	step("filtered meaning typed to visible results ms", summary(filteredMeaning));
 
 	const requests: number[] = [];
@@ -225,7 +263,10 @@ try {
 	const postIdle: number[] = [];
 	let released = steady;
 	for (let round = 0; round < 3; round++) {
-		await page.waitForFunction(() => (window as any).app.plugins.plugins.dowse.status.model.kind === "released", null, { timeout: IDLE_MS + 30000, polling: 200 });
+		await page.waitForFunction(() => {
+			const status = (window as any).app.plugins.plugins.dowse.status;
+			return status.model.kind === "released" && (status.nativeQuery.kind === "idle" || status.nativeQuery.kind === "unavailable");
+		}, null, { timeout: IDLE_MS + 30000, polling: 200 });
 		await page.waitForTimeout(1000);
 		released = footprint(live);
 		const q = QUERIES[round]!;
@@ -235,11 +276,11 @@ try {
 	step("typed query after idle release to visible results ms", { ...summary(postIdle), raw: postIdle.map((n) => Math.round(n)) });
 	step("counters after idle cycles", (await engineStatus(page)).counters);
 	await page.waitForTimeout(3000);
-	const lifetime = footprint(live);
+	const lifetimePeak = Math.max(peakLifetimes, footprint(live).peakMb);
 	await session.close();
 	session = null;
 
-	session = await launch(live, 9342, [], { env: { DOWSE_IDLE_MS: String(IDLE_MS) } });
+	session = await launch(live, 9342, OFFLINE_ARGS, { env: { DOWSE_IDLE_MS: String(IDLE_MS) } });
 	page = session.page;
 	captureConsole(page, consoleErrors);
 	const relaunchedAt = Date.now();
@@ -252,19 +293,20 @@ try {
 	const restartReady = Date.now() - relaunchedAt;
 	const restartStatus = await engineStatus(page);
 	step("restart", { pluginLoadedToModelLoadedMs: loadedAt, pluginLoadedToReadyMs: restartReady, passageInferences: restartStatus.passageInferences });
+	step("first search after offline restart", await request(page, QUERIES[0]!.text));
 
 	const memory = {
 		baseline,
 		beforeEnable,
 		peakSampled: peakFootprint,
-		lifetimePeak: lifetime.peakMb,
-		steadyLoaded: steady.footprintMb,
-		afterIdleRelease: released.footprintMb,
+		lifetimePeak,
+		steadyLoaded: steady,
+		afterIdleRelease: released,
 		engineSteadyMb: steady.footprintMb - baseline.footprintMb,
-		enginePeakMb: Math.max(lifetime.peakMb, peakFootprint) - baseline.footprintMb,
+		enginePeakMb: Math.max(lifetimePeak, peakFootprint) - baseline.footprintMb,
 		engineAfterReleaseMb: released.footprintMb - baseline.footprintMb,
 	};
-	step("renderer physical footprint mb", memory);
+	step("renderer and native helper physical footprint MiB", memory);
 	step("console errors", consoleErrors);
 	expect("filter-only results visible within 50 ms at p95", summary(filterTyped)!.p95 <= 50, summary(filterTyped));
 	expect("meaning results visible within 300 ms at p95", summary(typed)!.p95 <= 300 && summary(filteredMeaning)!.p95 <= 300, { typed: summary(typed), filtered: summary(filteredMeaning) });
@@ -274,8 +316,11 @@ try {
 	expect(`every background passage inference within ${PASSAGE_LIMIT_MS} ms`, indexedCounters.slowestPassageMs <= PASSAGE_LIMIT_MS, passageTimes(indexedCounters));
 	expect("a restart restores the index without embedding", restartStatus.passageInferences === 0, restartStatus.counters);
 	expect("no console errors", consoleErrors.length === 0, consoleErrors);
+} catch (error) {
+	expect("the load run completes", false, error instanceof Error ? error.message : String(error));
 } finally {
 	await session?.close();
 }
-expect("your Obsidian untouched", JSON.stringify(guardBefore) === JSON.stringify(await userGuard(live)));
+const guardAfter = await userGuard(live);
+expect("your Obsidian untouched", JSON.stringify(guardBefore) === JSON.stringify(guardAfter), { before: guardBefore, after: guardAfter });
 await finish(join(out, `${label}.json`));

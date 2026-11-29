@@ -1,10 +1,11 @@
+import { join } from "node:path";
 import { type CachedMetadata, FileSystemAdapter, getAllTags, parseFrontMatterAliases, Plugin, type TAbstractFile, TFile } from "obsidian";
 import { ENCODER } from "../core/encoder-spec.ts";
 import { noteMetadata } from "../core/metadata.ts";
 import { parseQuery } from "../core/query.ts";
 import { type NoteMetadata, type SearchOutcome, type SourceFile, VAULT_COLLECTION } from "../core/types.ts";
 import { EngineClient, type EngineStatus } from "./engine-client.ts";
-import { type AbortReason, acquireModel, hasInstalledFiles, loadInstalledModel, type ModelSource } from "./model-files.ts";
+import { type AbortReason, acquireModel, hasInstalledFiles, installedModelDir, loadInstalledModel, type ModelSource } from "./model-files.ts";
 import { DowseSettingTab } from "./settings.ts";
 import { SetupModal } from "./setup.ts";
 import { dataRoot, deleteAllLocalData, readIndex, vaultIndexDir, writeIndex } from "./storage.ts";
@@ -38,6 +39,7 @@ export default class DowsePlugin extends Plugin {
 	readonly download: ModelSource = { kind: "download", baseUrl: process.env.DOWSE_MODEL_BASE_URL ?? "https://huggingface.co" };
 	readonly idleMs = Number(process.env.DOWSE_IDLE_MS) || IDLE_RELEASE_MS;
 	private client: EngineClient | null = null;
+	private unloaded = false;
 	private indexDir: string | null = null;
 	private setup: Setup = { kind: "checking" };
 	private setupModal: SetupModal | null = null;
@@ -60,6 +62,7 @@ export default class DowsePlugin extends Plugin {
 	}
 
 	override async onunload(): Promise<void> {
+		this.unloaded = true;
 		if (this.setup.kind === "acquiring") this.setup.controller.abort("unload" satisfies AbortReason);
 		this.setupModal?.close();
 		if (this.flushTimer !== null) window.clearTimeout(this.flushTimer);
@@ -103,9 +106,9 @@ export default class DowsePlugin extends Plugin {
 		this.emit();
 	}
 
-	search(text: string, limit: number): Promise<SearchOutcome | null> {
+	search(text: string, limit: number, backend?: "web"): Promise<SearchOutcome | null> {
 		const parsed = parseQuery(text);
-		if (parsed.ok) return this.client?.search(parsed.query, limit) ?? Promise.resolve(null);
+		if (parsed.ok) return this.client?.search(parsed.query, limit, backend) ?? Promise.resolve(null);
 		this.client?.cancel();
 		return Promise.resolve({ kind: "invalid", error: parsed.error });
 	}
@@ -131,6 +134,7 @@ export default class DowsePlugin extends Plugin {
 		const adapter = this.app.vault.adapter;
 		if (!(adapter instanceof FileSystemAdapter)) return;
 		this.indexDir = await vaultIndexDir(this.root, adapter.getBasePath());
+		if (this.unloaded) return;
 		// "changed" carries Obsidian's parse of the new text, so there is no modify handler.
 		this.registerEvent(this.app.metadataCache.on("changed", (file) => this.touch(file.path)));
 		this.registerEvent(this.app.vault.on("create", (file) => this.touchAll(file, file.path)));
@@ -147,14 +151,15 @@ export default class DowsePlugin extends Plugin {
 
 	private async startEngine(): Promise<void> {
 		const indexDir = this.indexDir;
-		if (!indexDir) return;
-		const client = new EngineClient({ onSnapshot: (meta, vectors) => void writeIndex(indexDir, meta, vectors), onNeedModel: () => void this.loadModel() });
+		if (!indexDir || this.unloaded) return;
+		const client = new EngineClient({ root: this.root, idleMs: this.idleMs, onSnapshot: (meta, vectors) => writeIndex(indexDir, meta, vectors), onNeedModel: () => void this.loadModel() });
 		this.client = client;
 		client.onStatus((status) => {
 			if (this.setup.kind === "checking" && status.model.kind !== "model-needed") this.setup = { kind: "idle" };
 			this.emit();
 		});
 		const saved = await readIndex(indexDir);
+		if (this.client !== client) return;
 		if (saved) client.post({ type: "restore", meta: saved.meta, vectors: saved.vectors }, [saved.vectors.buffer]);
 		this.serial(() => this.syncAll());
 		await this.loadModel();
@@ -173,7 +178,7 @@ export default class DowsePlugin extends Plugin {
 		const installed = await loadInstalledModel(this.root, ENCODER);
 		if (client !== this.client) return;
 		if ("model" in installed) {
-			client.post({ type: "load-model", model: installed.model, vocab: installed.vocab, idleMs: this.idleMs }, [installed.model.buffer]);
+			client.loadModel(join(installedModelDir(this.root, ENCODER), ENCODER.model.name), installed.model, installed.vocab, this.idleMs);
 			return;
 		}
 		client.post({ type: "model-unavailable" });
