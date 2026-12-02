@@ -59,7 +59,8 @@ const manifest = {
 	},
 	batching: {
 		passagesPerInferenceCall: 1,
-		maxInputTokens: PASSAGE_POLICY.maxInputTokens,
+		maxInputTokens: PASSAGE_POLICY.maxWholeNoteInputTokens,
+		maxSectionInputTokens: PASSAGE_POLICY.maxInputTokens,
 		maxContextTokens: PASSAGE_POLICY.maxContextTokens,
 		passageInferenceMs: load["background passage inference ms"],
 		queryEmbeddingMs: load["query embedding ms"],

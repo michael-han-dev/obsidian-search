@@ -7,6 +7,10 @@
 - MIT license.
 - Install instructions for BRAT and the release files in the README.
 
+### Changed
+
+- Concept search now uses GTE-small. Notes that fit in 480 input tokens are indexed whole. Longer notes use heading-aware 80-token passages. Existing users can download or import the new model from setup to rebuild their index.
+
 ## [0.0.1] - 2026-10-27
 
 First beta.

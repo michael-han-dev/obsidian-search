@@ -2,6 +2,7 @@
 // Turns each public-set document into a note titled by the document, and writes the plugin's passage inputs as [doc, ...tokenIds] lines.
 import { createReadStream, createWriteStream } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { ENCODER, embeddingFingerprint } from "../../src/core/encoder-spec.ts";
 import { extractDocument } from "../../src/core/markdown.ts";
@@ -12,7 +13,7 @@ import { VAULT_COLLECTION } from "../../src/core/types.ts";
 
 const [corpus, tokens, outPath] = process.argv.slice(2);
 const policy = { maxInputTokens: Number(tokens), maxContextTokens: 32 };
-const tokenizer = createWordPieceTokenizer(await readFile("dev-assets/model/vocab.txt", "utf8"), { lowercase: ENCODER.lowercase });
+const tokenizer = createWordPieceTokenizer(await readFile(join("dev-assets", "models", ENCODER.folderName, ENCODER.vocab.name), "utf8"), { lowercase: ENCODER.lowercase });
 const fingerprint = await embeddingFingerprint(ENCODER);
 const metadata = noteMetadata({ aliases: [], tags: [], frontmatter: {} });
 const out = createWriteStream(outPath!);

@@ -19,6 +19,8 @@ const OFFICIAL_LENGTHS = [0, 1, 63, 64, 65];
 const LONG_LENGTHS = [1023, 1024, 1025, 2048, 8193];
 const LOREM = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.\n";
 
+declare const GPUComputePassEncoder: { prototype: { dispatchWorkgroups(x: number, y?: number, z?: number): void } };
+
 const liveWorkers = new Map<string, string>();
 
 async function attach(session: Session) {
@@ -136,6 +138,22 @@ try {
 		{ text: "cache-key", ids: [17053, 1011, 3145] },
 	];
 	const embedRows: { ids: number[]; embedding: number[] }[] = JSON.parse(await readFile("test/fixtures/reference-embeddings.json", "utf8")).rows;
+	const workers = await Promise.all(page.workers().map(async (worker) => ({ worker, name: await worker.evaluate(() => self.name) })));
+	const encoderWorker = workers.find(({ name }) => name === "dowse-encoder")?.worker;
+	if (!encoderWorker) throw new Error("The encoder worker is missing");
+	const readDispatchCount = await encoderWorker.evaluateHandle(() => {
+		const prototype = GPUComputePassEncoder.prototype;
+		const dispatch = prototype.dispatchWorkgroups;
+		let count = 0;
+		prototype.dispatchWorkgroups = function (...args) {
+			count++;
+			return dispatch.apply(this, args);
+		};
+		return () => {
+			prototype.dispatchWorkgroups = dispatch;
+			return count;
+		};
+	});
 	const probed = await page.evaluate(
 		async ({ texts, inputs }) => {
 			const r = await (window as any).app.plugins.plugins.dowse.client.probe(texts, inputs);
@@ -143,6 +161,9 @@ try {
 		},
 		{ texts: tokenRows.map((r) => r.text), inputs: embedRows.map((r) => r.ids) },
 	);
+	const dispatches = await readDispatchCount.evaluate((read) => read());
+	await readDispatchCount.dispose();
+	expect("the encoder dispatches GPU compute work for reference embeddings", dispatches > 0, dispatches);
 	const tokenMismatches = tokenRows.filter((row, i) => JSON.stringify(probed.ids[i]) !== JSON.stringify(row.ids));
 	expect("the packaged tokenizer matches Hugging Face on 493 texts", tokenRows.length === 493 && tokenMismatches.length === 0, tokenMismatches.slice(0, 3).map((r) => r.text));
 	let worst = 0;
@@ -179,12 +200,13 @@ try {
 	for (const q of QUERIES) ranks.push(`${(await typeInPane(page, q.text, { waitMs: 200 })).rows.indexOf(q.expectedSource) + 1}:${q.text}`);
 	step("fixture ranks", ranks);
 	expect("every fixture query ranks its note first", ranks.every((r) => r.startsWith("1:")), ranks);
-	const headings: string[] = [];
+	const shortNotes: boolean[] = [];
 	for (const q of QUERIES.filter((x) => x.expectedHeading)) {
 		const top = (await search(page, q.text, 5)).files[0];
-		headings.push(`${top?.path === q.expectedSource ? top.passages[0]?.headingPath.at(-1) : "wrong note"}`);
+		const [passage] = top?.passages ?? [];
+		shortNotes.push(top?.path === q.expectedSource && top.passages.length === 1 && passage?.headingPath.length === 0 && passage.text.includes(q.expectedHeading!));
 	}
-	expect("the best passage sits under the expected heading", JSON.stringify(headings) === JSON.stringify(QUERIES.filter((x) => x.expectedHeading).map((x) => x.expectedHeading)), headings);
+	expect("short notes include their Markdown headings in a single passage", shortNotes.every(Boolean), shortNotes);
 	const ordering: string[] = [];
 	for (const q of QUERIES) {
 		const files = (await search(page, q.text, 20)).files;
@@ -204,7 +226,7 @@ try {
 		}));
 	await typeInPane(page, "marketing newsletter html", { waitMs: 200 });
 	await page.screenshot({ path: join(out, "04-hostile.png") });
-	hostileChecks.ranked = { ...(await unsafe()), passage: await page.evaluate((p) => document.querySelector(`.dowse-result[data-path="${CSS.escape(p)}"] .dowse-passage`)?.textContent?.slice(0, 60), HOSTILE_PATH) };
+	hostileChecks.ranked = { ...(await unsafe()), passage: await page.evaluate((p) => document.querySelector(`.dowse-result[data-path="${CSS.escape(p)}"] .dowse-passage`)?.textContent, HOSTILE_PATH) };
 	const filtered = await typeInPane(page, '"onerror"', { waitMs: 200 });
 	hostileChecks.filtered = { ...(await unsafe()), rows: filtered.rows, passage: await page.evaluate(() => document.querySelector(".dowse-passage")?.textContent?.slice(0, 60)) };
 	const errored = await typeInPane(page, "[a:<img/src=x/onerror=window.__dowsePwned=1>]", { waitMs: 200 });
@@ -233,7 +255,7 @@ try {
 		return { path: app.workspace.getActiveFile()?.path, cursorLine: app.workspace.activeEditor?.editor?.getCursor().line + 1 };
 	});
 	await page.screenshot({ path: join(out, "05-opened.png") });
-	expect("Enter opens the note at the passage", opened.path === "Engineering/Incident handbook.md" && opened.cursorLine === 9, opened);
+	expect("Enter opens the note at the passage", opened.path === "Engineering/Incident handbook.md" && opened.cursorLine === 1, opened);
 
 	await page.waitForTimeout(3000);
 	const strayVaultFiles = (await walk(live.vault)).map((f) => relative(live.vault, f)).filter((f) => !f.endsWith(".md") && !f.startsWith(".obsidian/"));

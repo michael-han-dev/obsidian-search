@@ -1,14 +1,15 @@
 import { type EncoderSpec, embeddingKey } from "./encoder-spec.ts";
-import { splitLines, textInSpan } from "./markdown.ts";
+import { frontmatterEnd, splitLines, textInSpan } from "./markdown.ts";
 import type { TokenId, WordPieceTokenizer } from "./tokenizer.ts";
 import type { Digest, Passage, PassageId, SourceDocument, TextSpan } from "./types.ts";
 
 export interface PassagePolicy {
 	readonly maxInputTokens: number;
 	readonly maxContextTokens: number;
+	readonly maxWholeNoteInputTokens?: number;
 }
 
-export const PASSAGE_POLICY: PassagePolicy = { maxInputTokens: 80, maxContextTokens: 32 };
+export const PASSAGE_POLICY = { maxInputTokens: 80, maxContextTokens: 32, maxWholeNoteInputTokens: 480 } satisfies PassagePolicy;
 
 export interface EncodablePassage {
 	readonly passage: Passage;
@@ -69,6 +70,29 @@ function splitLine(piece: Piece, budget: number, count: (text: string) => number
 	return out;
 }
 
+interface PassageGroup {
+	readonly headingPath: readonly string[];
+	span: TextSpan;
+	readonly ids: TokenId[];
+}
+
+function wholeNoteGroup(lines: readonly string[], tokenizer: WordPieceTokenizer, budget: number): PassageGroup | null {
+	const ids: TokenId[] = [];
+	let first = -1;
+	let last = -1;
+	for (let i = frontmatterEnd(lines); i < lines.length; i++) {
+		const line = lines[i]!;
+		if (!line.trim()) continue;
+		const next = tokenizer.encode(line);
+		if (ids.length + next.length > budget) return null;
+		ids.push(...next);
+		if (first === -1) first = i;
+		last = i;
+	}
+	if (first === -1) return null;
+	return { ids, headingPath: [], span: { start: { line: first + 1, column: 0 }, end: { line: last + 1, column: lines[last]!.length } } };
+}
+
 export async function buildPassages(
 	doc: SourceDocument,
 	tokenizer: WordPieceTokenizer,
@@ -78,7 +102,7 @@ export async function buildPassages(
 ): Promise<EncodablePassage[]> {
 	const prefix = tokenizer.encode(spec.passagePrefix);
 	const titleIds = tokenizer.encode([doc.title, ...doc.metadata.aliases].join(", "));
-	const groups: { pieces: { piece: Piece; ids: readonly TokenId[] }[]; tokens: number }[] = [];
+	const groups: PassageGroup[] = [];
 	const count = (text: string) => tokenizer.encode(text).length;
 
 	const contextFor = (headingPath: readonly string[]): TokenId[] =>
@@ -95,30 +119,31 @@ export async function buildPassages(
 			return;
 		}
 		const last = groups.at(-1);
-		const sameSection = last && last.pieces[0]!.piece.headingPath.join("\u0000") === piece.headingPath.join("\u0000");
-		if (last && sameSection && last.tokens + ids.length <= budget) {
-			last.pieces.push({ piece, ids });
-			last.tokens += ids.length;
+		const sameSection = last && last.headingPath.join("\u0000") === piece.headingPath.join("\u0000");
+		if (last && sameSection && last.ids.length + ids.length <= budget) {
+			last.ids.push(...ids);
+			last.span = { start: last.span.start, end: piece.span.end };
 			return;
 		}
-		groups.push({ pieces: [{ piece, ids }], tokens: ids.length });
+		groups.push({ headingPath: piece.headingPath, span: piece.span, ids });
 	};
 	const lines = splitLines(doc.text);
-	for (const block of doc.blocks) place({ ...block, text: textInSpan(lines, block.span) });
+	const whole = policy.maxWholeNoteInputTokens === undefined ? null
+		: wholeNoteGroup(lines, tokenizer, policy.maxWholeNoteInputTokens - 2 - prefix.length - contextFor([]).length);
+	if (whole) groups.push(whole);
+	else for (const block of doc.blocks) place({ ...block, text: textInSpan(lines, block.span) });
 
 	return Promise.all(
-		groups.map(async (group, ordinal): Promise<EncodablePassage> => {
-			const first = group.pieces[0]!.piece;
-			const last = group.pieces.at(-1)!.piece;
-			const input = [tokenizer.clsId, ...prefix, ...contextFor(first.headingPath), ...group.pieces.flatMap((p) => p.ids), tokenizer.sepId];
+		groups.map(async ({ ids, headingPath, span }, ordinal): Promise<EncodablePassage> => {
+			const input = [tokenizer.clsId, ...prefix, ...contextFor(headingPath), ...ids, tokenizer.sepId];
 			return {
 				input,
 				passage: {
 					id: `${doc.sourceId}#${ordinal}` as PassageId,
 					sourceId: doc.sourceId,
 					revision: doc.revision,
-					headingPath: first.headingPath,
-					span: { start: first.span.start, end: last.span.end },
+					headingPath,
+					span,
 					inputHash: await embeddingKey(fingerprint, input),
 				},
 			};

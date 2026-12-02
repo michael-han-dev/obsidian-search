@@ -4,7 +4,7 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { ENCODER } from "../src/core/encoder-spec.ts";
 
-const out = process.argv[2] ?? "dev-assets/model";
+const out = process.argv[2] ?? join("dev-assets", "models", ENCODER.folderName);
 const base = `https://huggingface.co/${ENCODER.id}/resolve/${ENCODER.revision}`;
 const files: [string, string, string | null][] = [
 	[ENCODER.model.name, ENCODER.model.path, ENCODER.model.sha256],

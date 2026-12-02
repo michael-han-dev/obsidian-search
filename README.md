@@ -10,8 +10,8 @@ flowchart LR
   P --> T[Meaning text]
   F --> E[Eligible notes]
   E -. no meaning text .-> L[Matching notes, no model]
-  T --> QE["Query embedding<br/>bge-small, on device"]
-  N[Vault notes] --> PS["Passages<br/>80 tokens + title, headings"]
+  T --> QE["Query embedding<br/>gte-small, on device"]
+  N[Vault notes] --> PS["Passages<br/>Whole note up to 480 tokens<br/>otherwise 80-token passages"]
   PS --> PE[Passage embeddings]
   E --> VS[Exact vector search]
   QE --> VS
@@ -20,15 +20,15 @@ flowchart LR
   TH --> OUT[Notes with best passages]
 ```
 
-Filters narrow the eligible notes before anything is ranked, and a search with only filters lists the matching notes without the model. Meaning text is embedded after a 150 ms pause in typing and compared against every indexed passage of the eligible notes. Each note ranks by its best passage, and notes below the relevance threshold are hidden. Passages are embedded in the background as notes change. On Apple Silicon with macOS 14 or later, Dowse embeds semantic queries with native ONNX Runtime on one CPU thread. Passage indexing and query fallback use WebGPU when available, with WebAssembly as the CPU fallback. The CPU ranks the saved passage vectors.
+Filters narrow the eligible notes before anything is ranked, and a search with only filters lists the matching notes without the model. Meaning text is embedded after a 150 ms pause in typing and compared against every indexed passage of the eligible notes. Each note ranks by its best passage, and notes below the relevance threshold are hidden. At indexing time, Dowse stores a single vector when the note body, title context and special tokens fit within 480 tokens. Longer notes use 80-token passages within Markdown headings, so a result can open at the matching section. Passages are embedded in the background as notes change. On Apple Silicon with macOS 14 or later, Dowse embeds semantic queries with native ONNX Runtime on one CPU thread. Passage indexing and query fallback use WebGPU when available, with WebAssembly as the CPU fallback. The CPU ranks the saved passage vectors.
 
 You can read about Dowse's progress in the [CHANGELOG](CHANGELOG.md).
 
 ## Setting up concept search
 
-Searches with words need a small language model that runs on your Mac. Filters such as `tag:`, `path:`, and quoted text work without it. Open the Dowse pane and choose **Set up concept search**. Dowse downloads the model once, checks each file against its published SHA-256 checksum, and then indexes your notes. You can search the indexed notes while indexing continues.
+Searches with words need a small language model that runs on your Mac. Filters such as `tag:`, `path:`, and quoted text work without it. Open the Dowse pane and choose **Set up concept search**. Dowse downloads the model once, checks each file against its published SHA-256 checksum, and then indexes your notes. You can search the indexed notes while indexing continues. If you previously installed BGE-small, open setup once to get GTE-small. Dowse then rebuilds the vault index with the new model.
 
-- Model: [BAAI/bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5/tree/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a) at revision `5c38ec7`, MIT license, 133 MB.
+- Model: [thenlper/gte-small](https://huggingface.co/thenlper/gte-small/tree/17e1f347d17fe144873b1201da91788898c639cd) at revision `17e1f34`, MIT license, 133 MB.
 - If you can't download from Dowse, download `onnx/model.onnx` (save it as `model.onnx`) and `vocab.txt` from that revision yourself. Then choose **Import** on the setup screen and enter the folder that holds them. Dowse applies the same checks.
 
 ## Network use
@@ -43,7 +43,7 @@ Dowse keeps its index, model, and packaged native runtime in `~/Library/Applicat
 
 Requires Node 25 and Obsidian 1.14.4 or later in `/Applications`, opened at least once. The suites copy its newest app package from Obsidian's data folder. Python 3 with `tokenizers` and `onnxruntime` is needed only to regenerate the reference fixtures in `test/fixtures/`.
 
-- `node scripts/fetch-dev-model.ts` downloads the pinned model into `dev-assets/model` and verifies its checksums.
+- `node scripts/fetch-dev-model.ts` downloads the pinned model into a revision-specific folder under `dev-assets/models/` and verifies its checksums.
 - `python3 -m venv dev-assets/pyenv && dev-assets/pyenv/bin/pip install blake3==1.0.9` installs the second BLAKE3 implementation the tests compare against.
 - `npm test` builds the plugin and runs the four end-to-end suites in a separate Obsidian. Its windows open behind your other windows and never take focus, and it leaves your own Obsidian, its settings, and its command-line socket alone. The setup suite serves the model from a local test server. All tests are end to end.
 - `npm run setup-real` runs a fresh-install setup against huggingface.co. It needs the network.

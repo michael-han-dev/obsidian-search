@@ -1,0 +1,101 @@
+group	query	evidence
+Known note	Which should give up first, our HTTP client or the load balancer?	client timeout below the load balancer timeout
+Known note	What's the server telling me to do when my API token gets a 429?	Retry-After header
+Known note	When can we safely remove the old database column?	switch reads and drop the old column
+Known note	Which two fields distinguish cache entries for different customers?	tenant ID and the request path
+Known note	How many working days do we have to write up an outage?	postmortem within five working days
+Known note	What C++20 feature restricts the types a generic function accepts?	Concepts in C++20
+Known note	What should a reviewer look for in a regression test before approving the diff?	test that fails without it
+Known note	How do I tell whether my starter is healthy six hours after feeding?	doubles within six hours
+Known note	What weights of flour and water go into our pizza recipe?	500 g flour, 325 g water
+Known note	I've been awake in bed for twenty minutes. What did I write about getting back up?	read something dull
+Known note	How far can I run in these shoes before replacing them?	replace shoes every 600 kilometers
+Known note	Which free Tokyo viewpoint did I want to visit after dark?	government building, which is free
+Known note	What did I budget each month for groceries and transit?	groceries about 450, and transit 120
+Known note	What did I write about making quarterly payments on freelance income?	estimated payments each quarter
+Known note	Which book explains why the first number you hear influences your estimate?	arbitrary first number skews later estimates
+Known note	Why remove the little side shoots from tomato plants?	pinch off suckers
+Known note	Who described a way to calculate Bernoulli numbers on Babbage's machine?	algorithm for computing Bernoulli numbers
+Known note	Which project is aiming for a March beta using React Native?	public beta in March and uses React Native
+Known note	How often does our internal warehouse ingest events for the sales dashboards?	loads events nightly
+Known note	What did we decide to read first on a résumé after the café meetup?	read the projects section first
+Known note	How many weeks before moving day should I book the movers?	book the movers four weeks ahead
+Known note	When should I increase the tempo on guitar chord changes?	speed up only when the changes are clean
+Known note	Who should I ask for feedback before writing my self-assessment?	ask two peers for feedback
+Known note	What was Priya waiting on at standup?	staging database credentials
+Known note	Where did I paste the newsletter example containing raw image and script tags?	web page about marketing newsletters
+Recurring advice	How do I stop my soup stock from going cloudy?	simmer the broth gently so it stays clear
+Recurring advice	What could I substitute to make this dish meatless?	for chickpeas to make it vegetarian
+Recurring advice	What should I add at the end if the dish needs more acidity?	adjust the acidity with lemon juice
+Recurring advice	When should I heat the oven relative to putting the tray in?	fully preheated before the tray goes in
+Recurring advice	What keeps the ground damp and weeds down at the same time?	mulch keeps the soil moist
+Recurring advice	What insects should I look for beneath leaves once it gets warm?	aphids gather under the leaves
+Recurring advice	How do I keep a compost heap from developing an odor?	turn the compost pile every week
+Recurring advice	When are we still at risk of a late freeze here?	frost can arrive as late as
+Recurring advice	What fraction of users should receive a release before the wider rollout?	ten percent of traffic
+Recurring advice	How can we disable the new code path without shipping again?	feature flag lets us turn the new path off
+Recurring advice	What error rate and duration trigger an engineering alert?	error rate stays above one percent for five minutes
+Recurring advice	Which latency percentiles are on our dashboards?	50th and 99th percentile
+Recurring advice	How much of a cushion should I keep for emergencies?	emergency fund should cover about six months
+Recurring advice	How often should I check which subscriptions I can cancel?	review subscriptions each quarter
+Recurring advice	How many companies should I get quotes from before renewing?	compare quotes from three providers
+Recurring advice	What can I automate so I don't have to remember to save money?	automatic transfers make saving happen
+Recurring advice	Is there one transport ticket that works on both the tram and ferry?	day pass covers buses, trams, and the ferry
+Recurring advice	How do I avoid waiting in line for the museum?	book the museum tickets online
+Recurring advice	Where can I eat street food after dark?	street food stalls near the market open after sunset
+Recurring advice	What should go in my day bag in case the weather turns?	pack a light rain jacket
+Recurring advice	What morning measurement might show that I'm overtraining?	track resting heart rate
+Recurring advice	What was the reminder about taking days off between workouts?	rest days matter as much as training days
+Recurring advice	When did I mean to have that first glass of water each day?	drink a glass of water first thing
+Recurring advice	How fast can I increase my weekly running distance?	increase weekly distance by no more than ten percent || raise mileage by no more than ten percent
+Recurring advice	What did customers say was slow on their phones?	slow page loads on mobile
+Recurring advice	When does design owe us the revised mockups?	updated mockups before thursday
+Recurring advice	What should everyone update before we give the demo?	update their tickets before the demo
+Recurring advice	How long did we put the job opening on hold?	open role is paused until next quarter
+Recurring advice	What did the author think mattered more for identity than setting goals?	habits shape identity more than goals do
+Recurring advice	Which reading note mentions three narrators taking turns?	three alternating points of view
+Recurring advice	What did I underline about paying attention and being patient?	underlined the passage about patience and attention
+Recurring advice	What philosophical tradition did this reading remind me of?	echo the stoic philosophers
+Recurring advice	What should I do to the radiators as winter begins?	bleed the radiators at the start of every winter
+Recurring advice	Who should do the work behind the electrical panel?	licensed electrician for anything behind the panel
+Recurring advice	What maintenance should happen before the fall storms?	clean the gutters before the autumn storms
+Recurring advice	How did I plan to stop cold air getting around the frame?	seal the gaps around the frame
+Recurring advice	How often should I record a practice session to hear improvement?	record yourself once a week
+Recurring advice	What did I write about learning a solo without sheet music?	transcribe a solo by ear
+Recurring advice	What tells me the strings are ready to replace?	change the strings when they sound dull
+Recurring advice	How was I going to simulate playing in front of an audience?	play the piece for a friend
+Two clues	Find the cooking note with both the clear-stock tip and the meatless swap.	simmer the broth gently && for chickpeas to make it vegetarian
+Two clues	Where are my reminders about preheating the oven and finishing with lemon?	fully preheated before the tray && acidity with lemon juice
+Two clues	Which gardening entry covers both soil mulch and aphids under leaves?	mulch keeps the soil moist && aphids gather under the leaves
+Two clues	Find the planting advice that mentions both late frost and turning the compost.	frost can arrive as late as && turn the compost pile every week
+Two clues	Which rollout note mentions the ten-percent trial and disabling the feature without a deploy?	ten percent of traffic && feature flag lets us turn
+Two clues	Find the service notes covering both the error alert and the latency dashboard.	error rate stays above one percent && 50th and 99th percentile
+Two clues	Where did I put the six-month cash buffer and the quarterly subscription check together?	emergency fund should cover about six months && review subscriptions each quarter
+Two clues	Which finance note mentions getting renewal quotes and saving my deductible receipts?	compare quotes from three providers && receipts for deductible expenses
+Two clues	Which travel note covers the transit day pass and prepaid museum entry?	day pass covers buses && book the museum tickets online
+Two clues	Where did I jot down the night food stalls and a reminder to take a raincoat?	street food stalls near the market && pack a light rain jacket
+Two clues	Find the workout entry with both the weekly mileage cap and the recovery-day reminder.	increase weekly distance by no more than ten percent && rest days matter
+Two clues	Which routine includes morning water as well as checking my pulse for overtraining?	drink a glass of water first thing && track resting heart rate
+Two clues	Which meeting covered both the hiring freeze and the Thursday design deadline?	open role is paused until next quarter && updated mockups before thursday
+Two clues	Find the discussion that tied mobile performance feedback to assigning the on-call owner.	slow page loads on mobile && clear owner for the on-call rotation
+Two clues	Where did I mention both the rushed ending and the three alternating narrators?	ending felt rushed && three alternating points of view
+Two clues	Which book notes mention both the Stoics and a passage I marked about patience?	echo the stoic philosophers && underlined the passage about patience
+Two clues	Which house-maintenance entry has the radiator reminder and the fall gutter cleanup?	bleed the radiators && clean the gutters
+Two clues	Where did I mention shutting the main valve and calling an electrician about the panel?	main valve before opening the pipes && licensed electrician for anything behind the panel
+Two clues	Find the practice entry with both weekly recordings and learning a solo by ear.	record yourself once a week && transcribe a solo by ear
+Two clues	Which music notes recommend relaxing my wrist and playing the piece to a friend?	relax the wrist && play the piece for a friend
+Specific value	Which dough recipe calls for an 89-minute rest before shaping?	dough rest for 89 minutes
+Specific value	Where did I write that the leftovers keep for 28 days in the fridge?	leftovers keep for 28 days
+Specific value	Which planting entry specifies a 39 cm gap between seedlings?	seedlings 39 centimetres apart
+Specific value	Where is the cache retry policy with a seven-attempt cap?	cache retries failed jobs with exponential backoff up to 7 times
+Specific value	Which load test sustained 37 requests per second with no failures?	load tests ran at 37 requests per second
+Specific value	Find the note about this year's 27-dollar increase in groceries.	groceries went up by 27 dollars
+Specific value	Which savings note suggests setting aside exactly half of each paycheck?	set aside 50 percent of each paycheck
+Specific value	Where is the 47-minute airport train ride to Hanoi?	train from the airport to hanoi takes about 47 minutes
+Specific value	Which Lisbon itinerary estimates a 25-minute rail transfer from the airport?	train from the airport to lisbon takes about 25 minutes
+Specific value	Find the note recommending 38 minutes of warming up before a hard effort.	warm up for 38 minutes
+Specific value	Which meeting recorded a 58-day change to the launch date?	move the launch by 58 days
+Specific value	Which chapter 84 note describes a childhood in a fishing village?	chapter 84 describes the early years in a small fishing town
+Specific value	Where is the 47-dollar hardware-store estimate for spare parts?	replacement parts cost about 47 dollars
+Specific value	Which practice note sets the metronome to 57 bpm?	metronome at 57 beats per minute
+Specific value	Which queue note allows up to 24 exponential-backoff retries?	queue retries failed jobs with exponential backoff up to 24 times

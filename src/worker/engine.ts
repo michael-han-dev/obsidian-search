@@ -88,7 +88,7 @@ export class Engine {
 	constructor(deps: EngineDeps) {
 		this.deps = deps;
 		this.fingerprint = embeddingFingerprint(deps.spec);
-		this.extraction = `${MARKDOWN_ADAPTER_VERSION}|${this.policy.maxInputTokens}|${this.policy.maxContextTokens}`;
+		this.extraction = `${MARKDOWN_ADAPTER_VERSION}|adaptive@1|${this.policy.maxWholeNoteInputTokens}|${this.policy.maxInputTokens}|${this.policy.maxContextTokens}`;
 	}
 
 	handle(message: Exclude<ToWorker, { type: "native-result" }>): void {

@@ -145,7 +145,7 @@ try {
 		const query = QUERIES[i % QUERIES.length]!.text;
 		const typed = await typeInPane(page, query, { delay: 30 });
 		if ((await statusOf(page)).label === "indexing") duringIndexing.push(typed.latencyMs);
-		await page.waitForTimeout(2000);
+		if (duringIndexing.length >= 12) await page.waitForTimeout(2000);
 		const s = await statusOf(page);
 		const memorySample = footprint(live);
 		peakFootprint = Math.max(peakFootprint, memorySample.footprintMb);

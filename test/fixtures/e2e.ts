@@ -90,7 +90,13 @@ export const TWIN_NOTES: Readonly<Record<string, string>> = {
 	"Twins/b/Same.md": "# Same\n\nIdentical twin body text about lanterns.\n",
 };
 
-export const LONG_LINE = "word ".repeat(300).trim();
+export const ADAPTIVE_BOUNDARY = {
+	path: "Identity/Size.md",
+	body: Array(477).fill("water").join(" "),
+	query: "file:Size water water water water water water",
+} as const;
+
+export const LONG_LINE = "word ".repeat(600).trim();
 export const SHAPE_NOTES: Readonly<Record<string, string>> = {
 	"Shapes/Code and long.md": `# Shapes\n\nfirst paragraph\n\nsecond paragraph\n\n\`\`\`\nconst a = 1;\n\nconst b = 2;\n\`\`\`\n\nshort line\n${LONG_LINE}\n`,
 };

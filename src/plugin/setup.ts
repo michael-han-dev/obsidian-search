@@ -5,10 +5,10 @@ import { conceptLabel } from "../core/types.ts";
 import type { EngineStatus } from "./engine-client.ts";
 import type DowsePlugin from "./main.ts";
 
-// Measured on the 1,000-note pilot; see dev-assets/m3/resource-manifest.json.
+// Rounded renderer footprint above baseline on the 1,000-note WebGPU pilot.
 export const MODEL_FACTS = {
-	memoryMb: 470,
-	peakMemoryMb: 810,
+	memoryMiB: 670,
+	peakMemoryMiB: 1120,
 	indexMbPer1000Notes: 11,
 } as const;
 
@@ -85,7 +85,7 @@ export class SetupModal extends Modal {
 		describe(fact("box", "Model"), ENCODER.id, `${ENCODER.license} license · ${REVISION}`);
 		describe(fact("download", "Download"), `${DOWNLOAD_MB} MB from huggingface.co, once`, "SHA-256 checked");
 		describe(fact("hard-drive", "Disk"), `${DOWNLOAD_MB} MB`, `+ about ${MODEL_FACTS.indexMbPer1000Notes} MB per 1,000 notes`);
-		describe(fact("cpu", "Memory"), `${MODEL_FACTS.memoryMb} MB loaded, ${MODEL_FACTS.peakMemoryMb} MB peak`, `freed after ${Math.round(this.plugin.idleMs / 60_000)} idle min`);
+		describe(fact("cpu", "Renderer memory"), `About ${MODEL_FACTS.memoryMiB} MiB loaded, ${MODEL_FACTS.peakMemoryMiB} MiB peak`, `freed after ${Math.round(this.plugin.idleMs / 60_000)} idle min`);
 		const location = fact("folder", "Location");
 		describe(location, this.plugin.root.replace(homedir(), "~"), "outside your vault", "dowse-fact-main dowse-fact-path");
 		setTooltip(location, this.plugin.root);

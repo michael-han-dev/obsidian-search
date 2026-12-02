@@ -13,7 +13,7 @@ const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const BLANK = /^[ \t]*$/;
 
-function frontmatterEnd(lines: readonly string[]): number {
+export function frontmatterEnd(lines: readonly string[]): number {
 	if (lines[0]?.trimEnd() !== "---") return 0;
 	for (let i = 1; i < lines.length; i++) if (lines[i]!.trimEnd() === "---") return i + 1;
 	return 0;

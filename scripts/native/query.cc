@@ -73,13 +73,17 @@ void serve(Ort::Session& session) {
         if (outputs[0].GetTensorTypeAndShapeInfo().GetShape() != std::vector<int64_t>{1, count, dimensions})
             throw std::runtime_error("Unexpected model output shape");
 
-        const float* first = outputs[0].GetTensorData<float>();
+        const float* hidden = outputs[0].GetTensorData<float>();
+        reply.vector.fill(0);
+        for (size_t t = 0; t < count; ++t)
+            for (size_t d = 0; d < dimensions; ++d)
+                reply.vector[d] += hidden[t * dimensions + d];
         double squared = 0;
-        for (size_t i = 0; i < dimensions; ++i) squared += double(first[i]) * first[i];
+        for (const float value : reply.vector) squared += double(value) * value;
         if (!std::isfinite(squared) || squared <= 0) throw std::runtime_error("Invalid model output");
         const double scale = 1 / std::sqrt(squared);
         reply.id = id;
-        for (size_t i = 0; i < dimensions; ++i) reply.vector[i] = static_cast<float>(first[i] * scale);
+        for (size_t i = 0; i < dimensions; ++i) reply.vector[i] = static_cast<float>(reply.vector[i] * scale);
         send(&reply, sizeof(reply));
     }
 }

@@ -44,7 +44,7 @@ export interface LiveRoot {
 }
 
 export function liveRoot(root: string): LiveRoot {
-	return { root, userData: join(root, "userdata"), vault: join(root, "vault"), dataDir: join(root, "dowse-data"), modelSource: join(process.cwd(), "dev-assets", "model") };
+	return { root, userData: join(root, "userdata"), vault: join(root, "vault"), dataDir: join(root, "dowse-data"), modelSource: join(process.cwd(), "dev-assets", "models", ENCODER.folderName) };
 }
 
 export interface UserGuard {

@@ -5,6 +5,7 @@ import { join, relative, resolve } from "node:path";
 import type { CDPSession, Page } from "playwright-core";
 import { ENCODER } from "../../src/core/encoder-spec.ts";
 import { digest } from "../../src/core/hash.ts";
+import { ADAPTIVE_BOUNDARY } from "../../test/fixtures/e2e.ts";
 import { KNOWN_MISSES, PARAPHRASE_NOTES, PARAPHRASE_SEARCHES } from "../../test/fixtures/paraphrase.ts";
 import {
 	captureConsole,
@@ -85,8 +86,6 @@ async function screencast(page: Page): Promise<() => Promise<string>> {
 		return `${frames.length} frames over ${(frames.at(-1)!.at - frames[0]!.at).toFixed(1)} s`;
 	};
 }
-
-const lineOf = (text: string, needle: string) => text.split("\n").findIndex((l) => l.includes(needle)) + 1;
 
 await mkdir(out, { recursive: true });
 const guardBefore = await userGuard(live);
@@ -214,8 +213,7 @@ try {
 		const app = (window as any).app;
 		return { path: app.workspace.getActiveFile()?.path, line: app.workspace.activeEditor?.editor?.getCursor().line + 1 };
 	});
-	const mum = PARAPHRASE_NOTES["Family/Notes for Mum.md"]!;
-	expect("Enter opens the note at the supporting passage", opened.path === "Family/Notes for Mum.md" && opened.line === lineOf(mum, "The blue one with breakfast"), opened);
+	expect("Enter opens the short note at its beginning", opened.path === "Family/Notes for Mum.md" && opened.line === 1, opened);
 	await openPane(page);
 
 	const before = (await engineStatus(page)).counters.queryInferences;
@@ -228,7 +226,7 @@ try {
 	const ids = grouped.files.flatMap((f) => f.passages.map((p) => ({ path: f.path, id: (p as unknown as { passageId: string }).passageId })));
 	step("query inferences", { before, afterFilters, afterRanked, passages: ids.length });
 	expect("constraint-only searches run no inference, and a search with words runs exactly one", afterFilters === before && afterRanked === before + 1, { before, afterFilters, afterRanked });
-	expect("every grouped passage keeps its own passage ID from its note", ids.length > grouped.files.length && new Set(ids.map((p) => p.id)).size === ids.length && ids.every((p) => p.id.startsWith(`${p.path}#`)), ids.slice(0, 4));
+	expect("each short note has one passage with its own ID", ids.length > 0 && ids.length === grouped.files.length && new Set(ids.map((p) => p.id)).size === ids.length && ids.every((p) => p.id.startsWith(`${p.path}#`)), ids.slice(0, 4));
 
 	const settle = async (want: number) => {
 		await page.waitForFunction((n) => {
@@ -251,6 +249,17 @@ try {
 	};
 	const body = "Book the large meeting room through the front desk. Bring the projector remote back afterwards.\n";
 	await page.evaluate(() => (window as any).app.vault.createFolder("Identity").then(() => null, () => null));
+	const boundary = ADAPTIVE_BOUNDARY;
+	await delta((notes += 1), () => create(boundary.path, boundary.body));
+	const atLimit = (await search(page, boundary.query)).files[0]?.passages;
+	await delta(notes, () => modify(boundary.path, boundary.body + " water"));
+	const overLimit = (await search(page, boundary.query)).files[0]?.passages;
+	await delta(notes, () => modify(boundary.path, boundary.body));
+	const backAtLimit = (await search(page, boundary.query)).files[0]?.passages;
+	expect("a 480-token note has one passage, splits at 481 tokens and returns to one after an edit",
+		atLimit?.length === 1 && atLimit[0]?.text === boundary.body && overLimit?.length === 3 &&
+		overLimit.every((p) => p.text.length < boundary.body.length) && backAtLimit?.length === 1 && backAtLimit[0]?.text === boundary.body,
+		[atLimit?.length, overLimit?.length, backAtLimit?.length]);
 	const twoTitles = await delta((notes += 2), async () => {
 		await create("Identity/Alpha.md", body);
 		await create("Identity/Beta.md", body);
@@ -271,10 +280,10 @@ try {
 	step("inferences per identity case", { twoTitles, sameInput, headingOnly, titleOnly });
 	expect("identical bodies under different titles embed separately", twoTitles === 2, twoTitles);
 	expect("identical full inputs in separate notes embed once", sameInput === 1, sameInput);
-	expect("a heading-only edit re-embeds only that section", headingOnly === 1, headingOnly);
+	expect("a heading-only edit re-embeds only that short note", headingOnly === 1, headingOnly);
 	expect("a title-only change re-embeds the note, because the title is in the input", titleOnly === 1, titleOnly);
 
-	const words = (seed: string) => Array.from({ length: 160 }, (_, i) => `${seed}${i % 7 === 0 ? "," : ""}`).join(" ");
+	const words = (seed: string) => Array.from({ length: 300 }, (_, i) => `${seed}${i % 7 === 0 ? "," : ""}`).join(" ");
 	const longLine = `Opening principles for chess beginners start with controlling the centre. ${words("filler")} The middle of this line explains why knights belong on central squares before the bishops move. ${words("padding")} At the very end we compare the Sicilian Defence with the French Defence for players who like sharp positions.`;
 	const longInfer = await delta((notes += 1), () => create("Long line.md", `${longLine}\n`));
 	const coverage: { probe: string; top: string | undefined; column: number; matchesSource: boolean }[] = [];
@@ -289,7 +298,14 @@ try {
 		coverage.push({ probe, top: top?.path, column: passage?.span.start.column ?? -1, matchesSource: !!passage && longLine.slice(passage.span.start.column, passage.span.end.column) === passage.text });
 	}
 	step("long line", { characters: longLine.length, passagesEmbedded: longInfer, coverage });
-	expect("a 2,000-character line is split into many passages, and its start, middle, and end are each searchable at their own columns", longInfer >= 4 && coverage.every((c) => c.top === "Long line.md" && c.matchesSource) && coverage[1]!.column > 0 && coverage[2]!.column > coverage[1]!.column, coverage);
+	expect("a line exceeding the whole-note budget is split into many passages, and its start, middle, and end are each searchable at their own columns", longInfer >= 4 && coverage.every((c) => c.top === "Long line.md" && c.matchesSource) && coverage[1]!.column > 0 && coverage[2]!.column > coverage[1]!.column, coverage);
+
+	await typeInPane(page, "compare the Sicilian and French defences", { waitMs: 150 });
+	await page.locator(".dowse-input").press("Enter");
+	await page.waitForFunction(() => (window as any).app.workspace.getActiveFile()?.path === "Long line.md");
+	const cursor = await page.evaluate(() => (window as any).app.workspace.activeEditor.editor.getCursor());
+	expect("opening a long-note hit jumps to its matching passage", cursor.line === 0 && cursor.ch > 0 && cursor.ch === coverage[2]!.column, cursor);
+	await openPane(page);
 
 	const carPath = "Daily/2026-09-19.md";
 	const carOld = PARAPHRASE_NOTES[carPath]!;

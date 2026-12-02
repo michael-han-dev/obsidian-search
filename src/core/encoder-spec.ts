@@ -30,23 +30,23 @@ export interface EncoderSpec {
 }
 
 export const ENCODER: EncoderSpec = {
-	id: "BAAI/bge-small-en-v1.5",
-	revision: "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+	id: "thenlper/gte-small",
+	revision: "17e1f347d17fe144873b1201da91788898c639cd",
 	license: "MIT",
-	folderName: "BAAI-bge-small-en-v1.5-5c38ec7",
-	model: { name: "model.onnx", path: "onnx/model.onnx", bytes: 133093490, sha256: "828e1496d7fabb79cfa4dcd84fa38625c0d3d21da474a00f08db0f559940cf35" },
+	folderName: "thenlper-gte-small-17e1f34",
+	model: { name: "model.onnx", path: "onnx/model.onnx", bytes: 133126567, sha256: "0b01312b59bec0a2558a626f2937be4cbe4bb16d1511560153f598cec488f1f8" },
 	vocab: { name: "vocab.txt", path: "vocab.txt", bytes: 231508, sha256: "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3" },
 	dimensions: 384,
 	maxTokens: 512,
-	queryPrefix: "Represent this sentence for searching relevant passages: ",
+	queryPrefix: "",
 	passagePrefix: "",
 	output: "last_hidden_state",
-	pooling: "cls",
+	pooling: "mean",
 	normalize: true,
 	lowercase: true,
 	precision: "fp32",
 	templateRevision: "title-aliases-headings@1",
-	relevanceThreshold: 0.53,
+	relevanceThreshold: 0.775,
 };
 
 export function embeddingFingerprint(spec: EncoderSpec): Promise<Digest> {
